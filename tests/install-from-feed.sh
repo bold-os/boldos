@@ -96,6 +96,7 @@ case "\$1" in
     echo ready > "$T/state" ;;
   verify)
     if [ -n "\${VERIFY_RED_ONCE:-}" ] && [ ! -e "$T/red-once" ]; then : > "$T/red-once"; echo "  RED  lifeboat/running want=yes got=no"; exit 2; fi
+    if [ -n "\${VERIFY_WAITS:-}" ] && { [ "\$VERIFY_WAITS" = on ] || [ ! -e "$T/waited" ]; }; then : > "$T/waited"; echo "  wait services/root.row.x want=running got=waiting load gate: x"; exit 0; fi
     [ -z "\${VERIFY_RED:-}" ] && exit 0; echo "  ok   power/sleep want=0 got=0"; echo "  RED  tailnet/signed_in want=yes got=no"; exit 2 ;;
   *) exit 64 ;;
 esac
@@ -190,6 +191,16 @@ out=$(VERIFY_RED_ONCE=1 BOLD_INSTALL_TEST_VERIFY_WAIT=10 run); rc=$?
 rm -f "$T/red-once"
 out=$(VERIFY_RED_ONCE=1 run); rc=$?
 [ "$rc" = 19 ] || bad "negative control: red once with no verify wait: exit $rc"
+# A service that waits for its first start: verify is read again, so one that then fails is seen; one that never starts fails.
+out=$(VERIFY_WAITS=once VERIFY_RED=1 BOLD_INSTALL_TEST_GATE_WAIT=5 run); rc=$?
+[ "$rc" = 19 ] || bad "a service that waits once and then fails: exit $rc ($out)"
+rm -f "$T/waited"
+out=$(VERIFY_WAITS=once BOLD_INSTALL_TEST_GATE_WAIT=5 run); rc=$?
+[ "$rc" = 0 ] || bad "a service that waits and then runs: exit $rc ($out)"
+out=$(VERIFY_WAITS=on run); rc=$?
+[ "$rc" = 19 ] || bad "a service that never starts: exit $rc ($out)"
+printf '%s\n' "$out" | tail -n 1 | grep -q '^install: FAIL verify not started: services/root.row.x$' \
+  || bad "the line of a service that waits: $(printf '%s\n' "$out" | tail -n 1)"
 # A stapled pkg with no Notarization line in pkgutil's answer: spctl names the source.
 out=$(NO_NOTARY=1 run); rc=$?
 [ "$rc" = 0 ] || bad "a stapled pkg: exit $rc ($out)"

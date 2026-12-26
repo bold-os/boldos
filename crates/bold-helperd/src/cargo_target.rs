@@ -140,6 +140,48 @@ pub fn proof(dir: &Path) -> Option<&'static str> {
     }
 }
 
+/// Is `git` (an entry named `.git` in the target dir `dir`) an empty repository that a build script made? Some crates
+/// run `git init` on the sources they copy to `OUT_DIR`, to patch them (`btls-sys`, `boring-sys`). It must be in a
+/// `build/…/out/` of the target dir and hold only what `git init` writes: no object, no ref, no index, no log. Anything
+/// else, or a folder that cannot be read, is somebody's git data.
+pub fn made_by_a_build(dir: &Path, git: &Path) -> bool {
+    const INIT: [&str; 8] = [
+        "HEAD",
+        "branches",
+        "config",
+        "description",
+        "hooks",
+        "info",
+        "objects",
+        "refs",
+    ];
+    let Ok(rel) = git.strip_prefix(dir) else {
+        return false;
+    };
+    let parts: Vec<_> = rel.iter().collect();
+    let build = parts.iter().position(|p| *p == "build");
+    let in_out = build.is_some_and(|b| {
+        // `build/<pkg>-<hash>/out/` before cargo 1.100, `build/<pkg>/<hash>/out/` from it on.
+        [b + 2, b + 3]
+            .iter()
+            .any(|o| parts.get(*o).is_some_and(|p| *p == "out"))
+    });
+    let only_init = fs::read_dir(git)
+        .is_ok_and(|mut rd| rd.all(|e| e.is_ok_and(|e| INIT.iter().any(|n| e.file_name() == *n))));
+    in_out
+        && real_dir(git).is_some()
+        && only_init
+        && no_file(&git.join("objects"))
+        && no_file(&git.join("refs"))
+}
+
+/// Does `dir` hold folders only, all of them read?
+fn no_file(dir: &Path) -> bool {
+    fs::read_dir(dir).is_ok_and(|mut rd| {
+        rd.all(|e| e.is_ok_and(|e| e.file_type().is_ok_and(|t| t.is_dir()) && no_file(&e.path())))
+    })
+}
+
 /// A dir that a delete renamed aside and did not finish removing.
 pub fn is_reap_leftover(name: &str) -> bool {
     name.contains(REAP_MARK)
@@ -469,6 +511,54 @@ mod tests {
     }
 
     /// A lock another open file holds is seen (the probe fails, the dir is in use); a free one is taken and held.
+    /// An empty repository in a build script's `out/` is build output, in both layouts. One with anything in it, one in
+    /// another place, a `.git` file, and one that cannot be read are git data.
+    #[test]
+    fn only_an_empty_repository_in_a_build_scripts_out_dir_is_build_output() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("made");
+        let init = |rel: &str| {
+            let g = d.join(rel).join(".git");
+            for x in ["objects/pack", "objects/info", "refs/heads", "info"] {
+                fs::create_dir_all(g.join(x)).unwrap();
+            }
+            for x in ["HEAD", "config", "description", "info/exclude"] {
+                fs::write(g.join(x), "x").unwrap();
+            }
+            g
+        };
+        let old = init("debug/build/btls-sys-0a1b/out/boringssl");
+        let new = init("x86_64-apple-darwin/release/build/btls-sys/0a1b/out/boringssl");
+        assert!(made_by_a_build(&d, &old) && made_by_a_build(&d, &new));
+        assert!(!made_by_a_build(&d, &init("debug/work")));
+        assert!(!made_by_a_build(&d, &init("debug/build/out")));
+        for (n, x) in [
+            "refs/heads/main",
+            "objects/ab/cd",
+            "index",
+            "packed-refs",
+            "logs/HEAD",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let g = init(&format!("debug/build/p{n}/out/src"));
+            assert!(made_by_a_build(&d, &g));
+            fs::create_dir_all(g.join(x).parent().unwrap()).unwrap();
+            fs::write(g.join(x), "x").unwrap();
+            assert!(!made_by_a_build(&d, &g), "{x}");
+        }
+        let f = d.join("debug/build/q/out/src/.git");
+        fs::create_dir_all(f.parent().unwrap()).unwrap();
+        fs::write(&f, "gitdir: /x").unwrap();
+        assert!(!made_by_a_build(&d, &f));
+        let mode =
+            |m| fs::set_permissions(old.join("refs"), fs::Permissions::from_mode(m)).unwrap();
+        mode(0o000);
+        assert!(!made_by_a_build(&d, &old));
+        mode(0o755);
+    }
+
     #[test]
     fn a_held_lock_makes_the_dir_in_use() {
         let root = tmp("lock");

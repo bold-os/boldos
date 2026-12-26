@@ -17,10 +17,13 @@ The session lives in the page's memory only. BoldOS sets no cookie. A reload or 
 
 ## The setup wizard
 
-1. Choose the profile (`server` or `shared`), the FileVault choice (`on`, `off` or `keep`) and a name.
-2. Read the plan. It lists each check, the value now, and the value after.
-3. Apply it. Setup changes macOS settings, so it asks for the approval passphrase.
+A new Mac opens on this page.
+
+1. In Terminal, run `sudo boldos approval passphrase set`. BoldOS asks for this passphrase before it changes the Mac.
+2. Choose the profile (`server` or `shared`), the FileVault choice (`on`, `off` or `keep`) and a name.
+3. Read the plan. It lists each check, the value now, and the value after.
+4. Apply it. Setup changes macOS settings, so it asks for the approval passphrase.
 
 ## The home page
 
-The home page shows the verified state: each check with the value it wants and the value it got. Nothing is shown as healthy unless a check observed it.
+The home page shows the verified state: each check with the value it wants and the value it got. A red check stands first, under "Needs attention". Nothing is shown as healthy unless a check observed it.

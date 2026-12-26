@@ -1,7 +1,8 @@
 # vendor/boldos-crates: the crates.io sources the workspace builds from
 
-The workspace has two third-party dependencies. `boldos` uses `rustix`, and `nix` for `getpeereid` alone (the control
-socket's peer check). `bold-helperd` uses `nix`, for `getpeereid`, `O_NOFOLLOW` and SIGCONT (see "nix" below). They are the
+The workspace has three third-party dependencies. `boldos` uses `rustix`, and `nix` for `getpeereid` alone (the control
+socket's peer check). `bold-helperd` uses `nix`, for `getpeereid`, `O_NOFOLLOW` and SIGCONT (see "nix" below), and `dua-core`,
+to read folders fast for the disk report (see "dua-core" below). They are the
 only exceptions to the rule "no crates"; see `boldos/Cargo.toml`. This directory holds a copy of them and of the crates they
 pull, so a Mac builds offline and a build never fetches from the network, as with `vendor/s6`.
 
@@ -22,6 +23,21 @@ sources. The build uses `--offline --locked`.
 | cfg_aliases | 0.2.2 (2026-07-16) | MIT | `f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527` |
 | memoffset | 0.9.1 (2024-03-26) | MIT | `488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a` |
 | autocfg | 1.5.1 (2026-05-22) | Apache-2.0 OR MIT | `f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53` |
+| dua-core | 7.1.0 (2026-12-13) | MIT | `1227a310f81624718853bf280d8ae8971bf0907e1114da61a6981914e07aba32` |
+| crossbeam | 0.8.5 (2026-09-05) | MIT OR Apache-2.0 | `e71406cd8807725f7ac2f999a4cdd32e98f829fdf65f528343cebf945e41df1e` |
+| crossbeam-channel | 0.5.17 (2026-09-05) | MIT OR Apache-2.0 | `98b0cc327b5bc766e7fda9c9260cc0fa81b43a8e240440422dff70788e3f9ef1` |
+| crossbeam-deque | 0.8.8 (2026-09-05) | MIT OR Apache-2.0 | `622f3fc73690be383c7214310406f28a90e6edeadc3cea882f9d71e495b9711a` |
+| crossbeam-epoch | 0.9.21 (2026-09-05) | MIT OR Apache-2.0 | `dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d` |
+| crossbeam-queue | 0.3.14 (2026-09-05) | MIT OR Apache-2.0 | `03e8bd762f7479489c70ed6c768ddca99d7296857de437a68dcb2a94365b3fae` |
+| crossbeam-utils | 0.8.23 (2026-09-05) | MIT OR Apache-2.0 | `a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6` |
+
+## dua-core (2026-12-26)
+
+Only `bold-helperd` depends on it, pinned (`=7.1.0`), and only `src/fastwalk.rs` calls it: `dua_core::read_dir`, a safe
+function that reads a folder with macOS's `getattrlistbulk`. Std, rustix and nix have no safe wrapper of that call. The
+folders are the owner's, and the worker that reads them runs as the owner, not as root. Its own threads and its walker are not
+used, but they need the six crossbeam crates to compile. The three calls with `unsafe` on macOS are in
+`src/macos/mod.rs`. It links no framework. `docs/decisions.md` (2026-12-26) says why not dfdu.
 
 ## nix (2026-12-09)
 
@@ -33,7 +49,7 @@ dependencies. nix 0.32.0 is 25 days old at vendoring (the 7-day cool-down is dec
 is third-party, vendored and pinned (`=0.32.0`), like rustix's. `nix` and `libc` share one `libc`, and `bitflags` is
 the one already vendored, so no second copy of either exists.
 
-On macOS only rustix, bitflags, errno, libc, and nix (most binaries since 2026-12-20, through bold-sys), cfg-if, cfg_aliases, memoffset and autocfg are compiled. `linux-raw-sys`, `windows-sys` and `windows-link`
+On macOS only rustix, bitflags, errno, libc, and nix (most binaries since 2026-12-20, through bold-sys), cfg-if, cfg_aliases, memoffset and autocfg are compiled, and for `bold-helperd` dua-core and crossbeam. `linux-raw-sys`, `windows-sys` and `windows-link`
 are in `Cargo.lock` as platform dependencies, and cargo needs every locked crate present in a vendored source
 even when it never builds it. They are most of the size (about 35 of 44 MB).
 

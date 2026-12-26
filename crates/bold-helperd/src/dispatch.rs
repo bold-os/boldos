@@ -459,8 +459,11 @@ fn route(
                 }
             }
         },
-        "disk.rubric.set" if crate::rubric::rises(&ctx.cfg.state, &req.args) => {
-            tier = Tier::Disruptive;
+        "disk.rubric.set" => {
+            let home = crate::disk::home(ctx).ok();
+            if crate::rubric::rises(&ctx.cfg.state, home.as_deref(), &req.args) {
+                tier = Tier::Disruptive;
+            }
         }
         "disk.mark" => match crate::marks::rises(ctx, &req.args) {
             Err(e) => return fail(verb.name, ExitCode::Usage, &e, Some("boldos disk")),
@@ -859,7 +862,8 @@ fn route(
             let person = req.tty && req.caller == bold_proto::envelope::Caller::Cli;
             let by = if person { "person" } else { "agent" };
             let v = req.args.get("rubric").cloned().unwrap_or(Value::Null);
-            match crate::rubric::set(&ctx.cfg.state, &v, by, bold_proto::time::now_ms()) {
+            let (home, now) = (crate::disk::home(ctx).ok(), bold_proto::time::now_ms());
+            match crate::rubric::set(&ctx.cfg.state, home.as_deref(), &v, by, now) {
                 Ok(r) => {
                     let mut e = Envelope::new(verb.name, true);
                     e.changed = true;
@@ -2214,6 +2218,7 @@ fn verify(
             lines.extend(section(ctx, gs, end));
         }
     }
+    crate::restart::allow_first_start(&ctx.cfg, &mut lines);
     if only.is_none() {
         let text: String = lines.iter().map(|l| format!("{}\n", l.emit())).collect();
         let dir = ctx.dir("verify");

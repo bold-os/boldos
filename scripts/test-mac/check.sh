@@ -666,9 +666,11 @@ check_verify() {
   if [ "$_rc" != 0 ] && [ "$_rc" != 2 ]; then rec FAIL verify "exit $_rc: $(head -c 200 "$T/verify.jsonl.err")"; return; fi
   # red is the rule of VerifyLine::failed: ok false and want not info (an info line is a fact, never red)
   _sum=$("$JQ" -rs '[.[] | select(has("check"))] as $l
-    | "\($l | length) lines: \([$l[] | select(.ok == false and .want != "info")] | length) red, \([$l[] | select(.ok and (.got | startswith("warn:")))] | length) warn, \([$l[] | select(.want == "info")] | length) info (\([$l[] | select((.detail // "") | startswith("not applied yet"))] | length) not applied yet)"' "$T/verify.jsonl" 2>/dev/null)
+    | "\($l | length) lines: \([$l[] | select(.ok == false and .want != "info")] | length) red, \([$l[] | select(.ok and .got == "waiting")] | length) waiting, \([$l[] | select(.ok and (.got | startswith("warn:")))] | length) warn, \([$l[] | select(.want == "info")] | length) info (\([$l[] | select((.detail // "") | startswith("not applied yet"))] | length) not applied yet)"' "$T/verify.jsonl" 2>/dev/null)
   _red=$("$JQ" -rs '[.[] | select(has("check") and .ok == false and .want != "info") | "\(.module)/\(.check)"] | .[:12] | join(" ")' "$T/verify.jsonl" 2>/dev/null)
-  if [ "$_rc" = 0 ]; then rec PASS verify "exit 0; $_sum"
+  _wait=$("$JQ" -rs '[.[] | select(.ok? and .got? == "waiting") | "\(.module)/\(.check)"] | join(" ")' "$T/verify.jsonl" 2>/dev/null)
+  if [ "$_rc" = 0 ] && [ -n "$_wait" ]; then rec FAIL verify "exit 0, but not started yet (run it again 11 minutes after the Mac's start): $_wait"
+  elif [ "$_rc" = 0 ]; then rec PASS verify "exit 0; $_sum"
   else rec FAIL verify "exit 2; $_sum; red: $_red"; fi
   if ! fdesetup status 2>/dev/null | grep -q "FileVault is On"; then
     rec SKIP verify.filevault-lines "FileVault is not on (fdesetup status): the unlock lines are shown only when it is on"

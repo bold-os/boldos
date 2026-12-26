@@ -488,27 +488,36 @@ fn widens(old: &[Rule], new: &[Rule]) -> bool {
         })
 }
 
-/// `parse` for a rubric that is not in force yet: it also refuses an `under` that names no folder (`~name`, `~//name`). `active`
-/// still reads a file that has one, or its other rules would be lost.
-fn parse_new(v: &Value) -> Result<Rubric, String> {
+/// `parse` for a rubric that is not in force yet: it also refuses an `under` that holds nothing of the owner's `home`
+/// (`~name`, `~//name`, `/git/app`): no candidate is there, so the rule would protect nothing. `/Users` holds all of home, so
+/// it stays. With no `home`, each absolute path is refused. `active` still reads a file that has one, or its other rules would be lost.
+fn parse_new(v: &Value, home: Option<&Path>) -> Result<Rubric, String> {
     let r = parse(v)?;
-    let no_folder = |x: &Rule| {
-        let u = x.when.under.as_deref().unwrap_or_default();
-        let in_home = |rest: &str| !rest.starts_with('/');
-        u.starts_with('~') && u != "~" && !u.strip_prefix("~/").is_some_and(in_home)
+    let meets = |u: &str, h: &Path| Path::new(u).starts_with(h) || h.starts_with(u);
+    // `Users/me/git`: a full path without its first slash.
+    let slashless = |u: &str| home.is_some_and(|h| Path::new("/").join(u).starts_with(h));
+    let no_folder = |x: &Rule| match x.when.under.as_deref() {
+        None | Some("~") => false,
+        Some(u) if u.starts_with('/') => !home.is_some_and(|h| meets(u, h)),
+        Some(u) if u.starts_with('~') => !u.strip_prefix("~/").is_some_and(|f| !f.starts_with('/')),
+        Some(u) => slashless(u),
     };
     match r.rules.iter().position(no_folder) {
         Some(i) => Err(format!(
-            "rules[{i}].when.under must be ~, ~/<folder> or <folder>"
+            "rules[{i}].when.under must be ~, ~/<folder>, <folder> or a path in your home folder"
         )),
         None => Ok(r),
     }
 }
 
-/// Is setting this rubric asked (`widens`)? A rubric that does not parse does not rise, nor one over a damaged file: the
+/// Is setting this rubric asked (`widens`)? With no `home` it is: `set` looks again and can then find one. A rubric that does not parse does not rise, nor one over a damaged file: the
 /// call is refused anyway.
-pub fn rises(state: &Path, args: &Value) -> bool {
-    let Some(new) = args.get("rubric").and_then(|v| parse_new(v).ok()) else {
+pub fn rises(state: &Path, home: Option<&Path>, args: &Value) -> bool {
+    if home.is_none() {
+        return true;
+    }
+    let new = args.get("rubric").and_then(|v| parse_new(v, home).ok());
+    let Some(new) = new else {
         return false;
     };
     active(state).is_ok_and(|old| widens(&old.rules, &new.rules))
@@ -545,8 +554,14 @@ pub fn show(state: &Path) -> Result<Value, String> {
 
 /// `disk.rubric.set`: check the new rubric, keep the one in force as a revision, write the new one with the next
 /// `rev`. Err: why it was refused (the rubric in force stays).
-pub fn set(state: &Path, v: &Value, by: &str, at_ms: i64) -> Result<Rubric, String> {
-    let mut r = parse_new(v)?;
+pub fn set(
+    state: &Path,
+    home: Option<&Path>,
+    v: &Value,
+    by: &str,
+    at_ms: i64,
+) -> Result<Rubric, String> {
+    let mut r = parse_new(v, home)?;
     let old = active(state)?;
     std::fs::create_dir_all(revs_dir(state)).map_err(|e| e.to_string())?;
     if old.rev > 0 {
@@ -651,9 +666,10 @@ mod tests {
         let propose = r#"{"when":{"under":"git/app"},"then":"propose"}"#;
         let more = r#"{"when":{"kind":"cargo"},"then":"never"}"#;
         let narrower = r#"{"when":{"under":"git/app","kind":"cargo"},"then":"never"}"#;
+        let home = Some(Path::new("/h"));
         let asked = |old: &[&str], new: &[&str]| {
-            set(&state, &doc(old), "person", 1).unwrap();
-            rises(&state, &obj(vec![("rubric", doc(new))]))
+            set(&state, home, &doc(old), "person", 1).unwrap();
+            rises(&state, home, &obj(vec![("rubric", doc(new))]))
         };
         assert!(asked(&[never, auto], &[auto]), "the never rule is gone");
         assert!(asked(&[never, auto], &[auto, never]), "auto is first now");
@@ -672,6 +688,8 @@ mod tests {
         );
         assert!(!asked(&[never, auto], &[propose]), "nothing goes by itself");
         assert!(!asked(&[], &[never]), "a new never rule");
+        let same = obj(vec![("rubric", doc(&[]))]);
+        assert!(rises(&state, None, &same), "no home folder is known");
         let _ = std::fs::remove_dir_all(&state);
     }
 
@@ -698,7 +716,7 @@ mod tests {
             json::parse(&format!(r#"{{"v":1,"rules":[{rule}]}}"#)).unwrap()
         };
         let home = Path::new("/h");
-        for u in ["~", "~/", "~/git", "git"] {
+        for u in ["~", "~/", "~/git", "git", "/h/git", "/h", "/"] {
             let r = parse(&doc(u)).unwrap();
             assert!(rule_for(&r, &cand(5), home, 1_000_000_000).is_some(), "{u}");
         }
@@ -709,11 +727,13 @@ mod tests {
 
         let state = std::env::temp_dir().join(format!("bh-under-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&state);
-        for u in ["~git/app", "~//git/app"] {
-            let e = set(&state, &doc(u), "person", 1).unwrap_err();
+        for u in ["~git/app", "~//git/app", "/git/app", "/h2/git"] {
+            let e = set(&state, Some(home), &doc(u), "person", 1).unwrap_err();
             assert!(e.contains("rules[0].when.under"), "{u}: {e}");
         }
-        set(&state, &doc("~"), "person", 1).unwrap();
+        for u in ["~", "/h/git", "/h", "/"] {
+            set(&state, Some(home), &doc(u), "person", 1).unwrap();
+        }
         crate::store::write_json(&file(&state), &doc("~git/app"), 0o644).unwrap();
         assert_eq!(active(&state).unwrap().rules.len(), 1);
         let _ = std::fs::remove_dir_all(&state);

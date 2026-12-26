@@ -23,6 +23,7 @@ You need an Apple silicon Mac. The floor is macOS 26, and nearly every real run 
 2. Open BoldOS from Applications. The dashboard opens in your browser, signed in.
 3. Choose the preset (`server`, `shared` or `personal`: the owner's own Mac), the FileVault choice (`on`, `off` or `keep`), a name, and if new
    BoldOS releases install by themselves. On a MacBook, also answer: does it stay plugged in (a server), or travel with you?
+   Keep its lid open: BoldOS does not support a closed lid, and a closed MacBook normally goes to sleep.
 4. Read the plan, then apply it. Apply needs the approval passphrase. Set it once in Terminal:
    `sudo boldos approval passphrase set`. The dashboard cannot set it.
 
@@ -85,7 +86,7 @@ feed". It was not run on a real Mac.
 | See the tokens and cost of your agents (opt-in: `boldos prefs set module.tokens on`) | `boldos tokens scan`, then `boldos tokens` |
 | See how many watts and kWh this Mac uses, and what that costs (on by default) | `boldos energy` |
 | See which app drew the energy, and any app that draws far over its usual (noted only, nothing is done about it) | `boldos energy apps`, `boldos energy apps --hours 168`; `boldos prefs set energy.hogs on` starts the noting |
-| See the battery charge, why it charges or not, and hold a plugged-in MacBook at 80% (laptop only) | `boldos battery`, `boldos prefs set battery.limit 85` |
+| See the battery charge and why it charges or not (laptop only). BoldOS also tries to hold a plugged-in MacBook at 80%, but no run on a real MacBook has shown that it works (`docs/parts/battery.md`) | `boldos battery`, `boldos prefs set battery.limit 85` |
 | See the consent prompts (TCC) that wait on the screen, who asked, how each was answered, and the programs TCC refuses (off by default) | `boldos tcc`, `boldos tcc --hours 72`, `boldos verify tcc`; `boldos prefs set tcc.watch on`, then `boldos plan` and apply, starts the watcher |
 | Read a prompt on the screen (its text and buttons) and press one of its buttons from a shell | `boldos tcc screen`, then the `boldos tcc press ...` line it prints (a button that can give something away needs `--grant`); `bold-prompt` needs the Accessibility grant once |
 | See Apple's pop-up "Your Apple Account is being used to sign in" on this Mac's screen, and answer it | `boldos apple signin`, then the `sudo boldos apple signin allow` or `deny` line it prints; or "Apple sign-in" on the dashboard (`docs/parts/signin.md`) |

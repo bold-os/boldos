@@ -2,13 +2,13 @@
 <html><head><meta charset="utf-8"><style>body{font-family:-apple-system,sans-serif;font-size:13px}</style></head>
 <body>
 <h2>BoldOS is installed</h2>
-<p>BoldOS is waiting for your decisions. No macOS setting has changed yet.</p>
-<p>To open the dashboard, open <b>BoldOS</b> in your Applications folder. It opens the dashboard in your browser, already signed in.</p>
-<p>The dashboard needs a one-time sign-in link, which the app gets for you. To get one yourself, use one of these:</p>
-<ul>
-<li>Run <code>boldos dashboard link</code> in Terminal. It prints a link that lasts 15 minutes. Open it in your browser on this Mac.</li>
-<li>Or read the first link, which lasts 24 hours: <code>cat "/Library/Application Support/BoldOS/dashboard/first-claim.url"</code>.</li>
-</ul>
-<p>The address <code>http://127.0.0.1:@PORT@/</code> alone shows a sign-in page. It needs the link or the approval passphrase.</p>
+<p>If BoldOS already runs on this Mac and its setup is done, your passphrase and your settings stay. Run <code>boldos update</code> in Terminal to see which version is in use.</p>
+<p>On a new Mac, or after an uninstall, do these steps. This install has not changed any macOS setting yet.</p>
+<ol>
+<li>Open <b>Terminal</b> and run <code>sudo boldos approval passphrase set</code>. It asks for your Mac password, then two times for a new passphrase. BoldOS asks for that passphrase before it changes this Mac.</li>
+<li>Open <b>BoldOS</b> in your Applications folder. It opens the setup page in your browser, already signed in.</li>
+<li>Choose your answers, read the plan, and press Apply.</li>
+</ol>
+<p>To get a new sign-in link later, open BoldOS again, or run <code>boldos dashboard link</code> in Terminal. The address <code>http://127.0.0.1:@PORT@/</code> alone shows a sign-in page.</p>
 <p>An AI agent can set up this Mac with the <code>boldos</code> command. Its guide is in <code>/Library/Application Support/BoldOS/AGENTS.md</code>.</p>
 </body></html>

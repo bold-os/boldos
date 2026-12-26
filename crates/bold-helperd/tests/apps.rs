@@ -591,6 +591,57 @@ fn a_purge_through_a_linked_data_dir_deletes_nothing() {
     assert!(!apps.join("demo").exists());
 }
 
+/// The setup page offers only what an install can get: a bundled app needs its dir in the release, a private component
+/// needs its vault secret.
+#[test]
+fn the_list_says_which_apps_can_be_installed() {
+    let rig = Rig::new("", 11515);
+    let catalog = rig.root.join("catalog/catalog.json");
+    let t = std::fs::read_to_string(&catalog).unwrap();
+    std::fs::write(
+        &catalog,
+        t.replacen(
+            "\"component\":null,\"bundled\":null",
+            "\"component\":null,\"bundled\":\"sess\"",
+            1,
+        ),
+    )
+    .unwrap();
+    let can = || {
+        let (_, e) = bold_helperd::apps::list(&rig.cfg);
+        let d = e.data.unwrap();
+        d.get("apps")
+            .and_then(Value::as_arr)
+            .unwrap()
+            .iter()
+            .map(|a| {
+                (
+                    a.str_of("id").unwrap().to_string(),
+                    a.get("installable").and_then(Value::as_bool),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        can(),
+        [("demo".into(), Some(true)), ("sess".into(), Some(false))]
+    );
+    std::fs::create_dir_all(rig.cfg.boldos_root.join("current/libexec/sess")).unwrap();
+    let comps = rig.root.join("catalog/components.json");
+    let t = std::fs::read_to_string(&comps).unwrap();
+    let blob = format!("/v1/blob/{}", sha256_hex(&rig.root.join("payload.tgz")));
+    std::fs::write(
+        &comps,
+        t.replace("https://example.invalid/demo.tgz", &blob)
+            .replace("\"license\"", "\"auth\":\"demo-feed\",\"license\""),
+    )
+    .unwrap();
+    assert_eq!(
+        can(),
+        [("demo".into(), Some(false)), ("sess".into(), Some(true))]
+    );
+}
+
 #[test]
 fn a_bad_hash_is_refused_and_leaves_nothing() {
     let rig = Rig::new("", 11501);

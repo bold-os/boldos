@@ -1,6 +1,6 @@
 # The BoldOS workspace (build step 1, docs/contract.md). One lock file, one vendored source set
-# (.cargo/config.toml -> vendor/boldos-crates). Third-party crates: rustix, used by `boldos` and `bold-sys`, and
-# nix, used by `bold-helperd`, `boldos` (getpeereid), `bold-guestlink` (the vsock socket and poll, safe API only) and
+# (.cargo/config.toml -> vendor/boldos-crates). Third-party crates: rustix, used by `boldos` and `bold-sys`;
+# dua-core, used by `bold-helperd` (the disk report's folder reader); and nix, used by `bold-helperd`, `boldos` (getpeereid), `bold-guestlink` (the vsock socket and poll, safe API only) and
 # `bold-sys` (posix_spawn, signal(3)). `bold-sys` holds the audited system calls of the supervisor and the lifeboat
 # (unsafe denied with one allow); every other member forbids unsafe code (2026-12-20).
 [workspace]

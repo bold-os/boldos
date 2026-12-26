@@ -3,12 +3,14 @@
 //! use only this file and the marks (`markfile.rs`).
 
 use crate::exec;
+use crate::fastwalk;
 use crate::markfile::{self, Mark};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 /// The lock of everything that walks or deletes for the disk report and the cleanup.
@@ -78,7 +80,12 @@ impl Fence {
 
     /// Is what `m` describes on the home's volume?
     pub fn same_volume(&self, m: &fs::Metadata) -> bool {
-        self.home_dev.is_none_or(|dev| m.dev() == dev)
+        self.on_volume(m.dev())
+    }
+
+    /// Is the device `dev` the home's volume?
+    pub fn on_volume(&self, dev: u64) -> bool {
+        self.home_dev.is_none_or(|home| dev == home)
     }
 
     /// Why a delete must leave `p`, or None: `p` is, is in or holds a never-touch path or a place marked `keep`. Every
@@ -145,74 +152,97 @@ pub struct Seen {
     pub links: HashSet<(u64, u64)>,
     /// The files named `disk.img` (a VM image, when its folder proves it: `vmdisk`).
     pub images: Vec<PathBuf>,
+    /// The entries named `.git`.
+    pub gits: Vec<PathBuf>,
 }
 
-/// `size_of`, and what it met goes to `met`.
+/// `size_of`, and what it met goes to `met`. Folders are read several at a time (`fastwalk`), so the parts are put in
+/// order at the end: two walks of the same tree give the same answer.
 pub fn size_seen(path: &Path, deadline: Option<Instant>, met: &mut Seen) -> Size {
     let Ok(top) = fs::symlink_metadata(path) else {
         return Size::default();
     };
     let dev = top.dev();
+    if !top.is_dir() && top.nlink() > 1 {
+        met.links.insert((dev, top.ino()));
+    }
+    /// What one thread met.
+    #[derive(Default)]
+    struct Part {
+        z: Size,
+        bytes: u64,
+        /// The files with more than one hard link, and their bytes.
+        links: HashMap<(u64, u64), u64>,
+        images: Vec<PathBuf>,
+        gits: Vec<PathBuf>,
+    }
+    let entries = AtomicU64::new(0);
+    let start = top.is_dir().then(|| path.to_path_buf());
+    let parts = fastwalk::each(start.into_iter().collect(), |p: &mut Part, d, more| {
+        let over = |n| n > ENTRY_CAP || deadline.is_some_and(|t| Instant::now() > t);
+        if over(entries.load(Relaxed)) {
+            p.z.partial = true;
+            return;
+        }
+        let Ok(rd) = fastwalk::list(&d) else {
+            p.z.partial = true;
+            return;
+        };
+        for e in rd {
+            let n = entries.fetch_add(1, Relaxed) + 1;
+            if n > ENTRY_CAP || (n.is_multiple_of(4096) && over(n)) {
+                p.z.partial = true;
+                return;
+            }
+            let Ok((name, m)) = e else {
+                p.z.partial = true;
+                continue;
+            };
+            if name == ".git" {
+                p.z.git = true;
+                p.gits.push(d.join(&name));
+            }
+            if m.dev != dev {
+                p.z.other_volume = true;
+                continue;
+            }
+            p.z.last_used = p.z.last_used.max(m.mtime);
+            if m.file && name == "disk.img" {
+                p.images.push(d.join(&name));
+            }
+            if !m.dir && m.nlink > 1 {
+                p.links.insert(m.id(), m.bytes);
+            } else {
+                p.bytes += m.bytes;
+            }
+            if m.dir {
+                more.push(d.join(&name));
+            }
+        }
+    });
     let mut z = Size {
         last_used: top.mtime().max(0) as u64,
         ..Size::default()
     };
     let mut bytes = top.blocks() * 512;
-    let mut seen: HashSet<(u64, u64)> = HashSet::new();
-    let mut n: u64 = 0;
-    if !top.is_dir() && top.nlink() > 1 {
-        met.links.insert((dev, top.ino()));
+    let mut links = HashMap::new();
+    let (mut images, mut gits) = (Vec::new(), Vec::new());
+    for p in parts {
+        bytes += p.bytes;
+        z.last_used = z.last_used.max(p.z.last_used);
+        z.partial |= p.z.partial;
+        z.git |= p.z.git;
+        z.other_volume |= p.z.other_volume;
+        links.extend(p.links);
+        images.extend(p.images);
+        gits.extend(p.gits);
     }
-    let mut stack = if top.is_dir() && !top.file_type().is_symlink() {
-        vec![path.to_path_buf()]
-    } else {
-        Vec::new()
-    };
-    'walk: while let Some(d) = stack.pop() {
-        let Ok(rd) = fs::read_dir(&d) else {
-            z.partial = true;
-            continue;
-        };
-        for e in rd {
-            let Ok(e) = e else {
-                z.partial = true;
-                continue;
-            };
-            n += 1;
-            if n > ENTRY_CAP
-                || (n.is_multiple_of(4096) && deadline.is_some_and(|t| Instant::now() > t))
-            {
-                z.partial = true;
-                break 'walk;
-            }
-            if e.file_name() == ".git" {
-                z.git = true;
-            }
-            // DirEntry::metadata does not follow a symbolic link.
-            let Ok(m) = e.metadata() else {
-                z.partial = true;
-                continue;
-            };
-            if m.dev() != dev {
-                z.other_volume = true;
-                continue;
-            }
-            z.last_used = z.last_used.max(m.mtime().max(0) as u64);
-            if !m.is_dir() && m.nlink() > 1 {
-                if !seen.insert((m.dev(), m.ino())) {
-                    continue;
-                }
-                met.links.insert((m.dev(), m.ino()));
-            }
-            if m.is_file() && e.file_name() == "disk.img" {
-                met.images.push(e.path());
-            }
-            bytes += m.blocks() * 512;
-            if m.is_dir() {
-                stack.push(e.path());
-            }
-        }
-    }
+    bytes += links.values().sum::<u64>();
+    met.links.extend(links.into_keys());
+    images.sort();
+    gits.sort();
+    met.images.extend(images);
+    met.gits.extend(gits);
     z.kb = bytes / 1024;
     z
 }

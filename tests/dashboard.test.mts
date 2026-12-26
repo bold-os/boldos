@@ -28,6 +28,7 @@ class El {
   set textContent(v: string) { this.replaceChildren(); this.own = v; }
   get firstChild(): El | null { return this.kids[0] ?? null; }
   setAttribute(k: string, v: string): void { this.attrs[k] = v; }
+  removeAttribute(k: string): void { delete this.attrs[k]; }
   addEventListener(name: string, f: Listener): void { (this.on[name] ??= []).push(f); }
   remove(): void { if (this.parent) this.parent.kids = this.parent.kids.filter((k) => k !== this); this.parent = null; }
   append(...kids: (El | string)[]): void {
@@ -284,6 +285,111 @@ test('the apps table shows the new state after an action, and keeps the result o
   assert.match(p.text(), /Install Ollama to pull models.*Done/);
 });
 
+test('of two redraws that overlap, the newer answer stays on the screen', async () => {
+  for (const [hash, verb, press, before, after] of [
+    ['#/apps', 'app', 'start', ok({ apps: [{ id: 'x', installed: true, desired: 'old' }] }), ok({ apps: [{ id: 'x', installed: true, desired: 'new' }] })],
+    ['#/services', 'verify', 'start', ok({}, { checks: [{ module: 'm', check: 'row.x', want: 'up', got: 'old', ok: true }] }),
+      ok({}, { checks: [{ module: 'm', check: 'row.x', want: 'up', got: 'new', ok: true }] })],
+  ] as const) {
+    const draws: ReturnType<typeof later>[] = [];
+    let slow = false;
+    const p = await open((_p, b) => {
+      if (b.verb !== verb) return ok();
+      if (!slow) return before;
+      draws.push(later());
+      return draws[draws.length - 1].reply;
+    });
+    await p.go(hash);
+    slow = true;
+    const [first, second] = [0, 1].map(() => p.main.all('button').filter((x) => x.textContent === press)[0]);
+    first.fire('click');
+    second.fire('click');
+    await settle();
+    assert.equal(draws.length, 2, 'two redraws wait');
+    await draws[1].give(after);
+    await draws[0].give(before);
+    assert.match(p.text(), /new/, hash);
+    assert.doesNotMatch(p.text(), /old/, hash);
+  }
+});
+
+test('a sign-out with no answer does not say that the person is signed out', async () => {
+  let cut = true;
+  const p = await open((path) => {
+    if (path === '/api/logout' && cut) throw new TypeError('Failed to fetch');
+    return ok();
+  });
+  p.logout.fire('click');
+  await settle();
+  assert.match(p.text(), /^Not signed out/);
+  assert.equal(p.nav.hidden, false, 'the button is there for another try');
+  await p.press('Back');
+  assert.doesNotMatch(p.text(), /Not signed out/, 'Back shows the screen that was there');
+  cut = false;
+  p.logout.fire('click');
+  await settle();
+  assert.match(p.text(), /Signed out\./);
+});
+
+test('of two presses on sign-out, a late cut answer does not hide the sign-in form', async () => {
+  const slow = later();
+  let n = 0;
+  const p = await open((path) => {
+    if (path !== '/api/logout') return ok();
+    if (n++ === 0) return slow.reply.then(() => { throw new TypeError('Failed to fetch'); });
+    return ok();
+  });
+  p.logout.fire('click');
+  p.logout.fire('click');
+  await settle();
+  await slow.give({});
+  assert.match(p.text(), /^Sign in/);
+});
+
+test('a service action that fails after another one ended still shows its error', async () => {
+  const slow = later();
+  const row = (id: string) => ({ module: 'm', check: 'row.' + id, want: 'up', got: 'up', ok: true });
+  const p = await open((_p, b) => (b.verb === 'svc.restart' && b.args.row === 'b' ? slow.reply : ok({}, { checks: [row('a'), row('b')] })));
+  await p.go('#/services');
+  await p.press('restart', 1);
+  await p.press('restart');
+  await slow.give({ exit: 4, error: 'refused for a reason' });
+  assert.match(p.text(), /refused for a reason/);
+});
+
+test('the end of one service action does not hide the error of another', async () => {
+  const slow = later();
+  const row = (id: string) => ({ module: 'm', check: 'row.' + id, want: 'up', got: 'up', ok: true });
+  const p = await open((_p, b) => {
+    if (b.verb !== 'svc.restart') return ok({}, { checks: [row('a'), row('b')] });
+    return b.args.row === 'a' ? slow.reply : { exit: 4, error: 'refused for a reason' };
+  });
+  await p.go('#/services');
+  await p.press('restart');
+  await p.press('restart', 1);
+  await slow.give(ok());
+  assert.match(p.text(), /svc\.restart a\.Done/);
+  assert.match(p.text(), /svc\.restart b\..*refused for a reason/);
+  await p.press('restart', 1);
+  assert.doesNotMatch(p.text(), /Done/, 'a new action clears the results that are there');
+});
+
+test('the end of a removal does not hide the error of another app', async () => {
+  const slow = later();
+  const app = (id: string) => ({ id, installed: true, desired: 'up' });
+  const p = await open((_p, b) => {
+    if (b.verb === 'app.remove') return slow.reply;
+    return b.verb === 'app.start' ? { exit: 4, error: 'refused for a reason' } : ok({ apps: [app('a'), app('b')] });
+  });
+  await p.go('#/apps');
+  await p.press('remove');
+  await p.approve();
+  await p.press('start', 1);
+  await slow.give(ok());
+  assert.match(p.text(), /refused for a reason/);
+  assert.match(p.text(), /remove a\.Done/);
+});
+
 test('an action waits once in the approvals list, and leaves it when it is done', async () => {
   const approved = new Set<unknown>();
   let runs = 0;
@@ -305,4 +411,77 @@ test('an action waits once in the approvals list, and leaves it when it is done'
   await p.press(retry);
   assert.deepEqual(waiting(), ['three']);
   assert.match(p.text(), /Done/);
+});
+
+test('a new Mac opens on the setup screen, one time', async () => {
+  const p = await open((_p, b) => (b.verb === 'status' ? ok({ last_change: { state: 'needs_decisions' } }) : ok()));
+  assert.equal(p.hash(), '#/setup');
+  assert.match(p.text(), /^Setup/);
+  await p.go('#/home');
+  assert.match(p.text(), /^Verified state/);
+});
+
+test('setup without a passphrase shows how to set one, and does not ask for it', async () => {
+  let phrase = 'unset';
+  const p = await open((_p, b) => (b.verb === 'plan' ? ok({ modules: [] }, { plan: 'p_1' }) : ok({ approval_passphrase: phrase })));
+  await p.go('#/setup');
+  await p.press('Show the plan');
+  await p.press('Apply (asks for the passphrase)');
+  await assert.rejects(p.approve(), /dialog is open/);
+  assert.match(p.text(), /Not applied.*sudo boldos approval passphrase set/);
+  assert.match(p.text(), /Plan p_1/);
+  phrase = 'set';
+  await p.press('Apply (asks for the passphrase)');
+  await p.approve();
+  assert.equal(p.calls.find((c) => c.verb === 'setup.apply')?.plan, 'p_1');
+});
+
+test('home names each red check above the full list', async () => {
+  const checks = [{ module: 'a', check: 'one', want: 'x', got: 'x', ok: true }, { module: 'boot', check: 'two', want: 'on', got: 'off', ok: false }];
+  const p = await open((_p, b) => (b.verb === 'verify' ? { ...ok({}, { checks }), exit: 2 } : ok()));
+  assert.match(p.text(), /1 red check\(s\).*Needs attention.*two.*Checks.*one/);
+  assert.doesNotMatch((await open(() => ok())).text(), /Needs attention/);
+});
+
+test('an app that this package cannot install is not offered', async () => {
+  const apps = [{ id: 'ollama', name: 'Ollama', installable: true }, { id: 'built', name: 'Built-in', installable: false },
+    { id: 'mes', name: 'Mes', installable: false, needs_secret: 'mes-feed' }];
+  const p = await open(() => ok({ apps }));
+  await p.go('#/setup');
+  assert.match(p.text(), /Ollama/);
+  assert.doesNotMatch(p.text(), /Built-in/);
+  await p.go('#/apps');
+  assert.match(p.text(), /Built-in.*not in this package.*Mes.*boldos secret add mes-feed/);
+  assert.equal(p.main.all('button').filter((b) => b.textContent === 'install').length, 1);
+});
+
+test('an answer changed just after Apply is not sent without its own plan', async () => {
+  const slow = later();
+  let waits = false;
+  const p = await open((_p, b) => (b.verb === 'plan' ? ok({ modules: [] }, { plan: 'p_1' }) : waits && b.verb === 'status' ? slow.reply : ok()));
+  await p.go('#/setup');
+  await p.press('Show the plan');
+  waits = true;
+  await p.press('Apply (asks for the passphrase)');
+  p.main.all('select')[0].value = 'shared';
+  p.main.all('select')[0].fire('change');
+  await slow.give(ok());
+  await assert.rejects(p.approve(), /dialog is open/);
+  assert.equal(p.calls.some((c) => c.verb === 'setup.apply'), false);
+});
+
+test('an answer that needs no new plan, changed just after Apply, is sent as the page shows it', async () => {
+  const slow = later();
+  let waits = false;
+  const p = await open((_p, b) => (b.verb === 'plan' ? ok({ modules: [] }, { plan: 'p_1' }) : waits && b.verb === 'status' ? slow.reply : ok()));
+  await p.go('#/setup');
+  const updates = p.main.all('select').find((s) => s.all('option').some((o) => o.attrs.value === 'apply'))!;
+  updates.value = 'apply';
+  await p.press('Show the plan');
+  waits = true;
+  await p.press('Apply (asks for the passphrase)');
+  updates.value = 'off';
+  await slow.give(ok());
+  await p.approve();
+  assert.equal(p.calls.find((c) => c.verb === 'setup.apply')?.args.update_auto, 'off');
 });

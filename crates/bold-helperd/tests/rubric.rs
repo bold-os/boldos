@@ -144,6 +144,20 @@ fn the_rubric_is_checked_versioned_and_an_auto_rule_is_asked() {
     let r = set(&ctx, r#"{"v":1,"weights":{"dead":10,"freshness":3}}"#);
     assert_eq!(r.exit, ExitCode::Usage, "{:?}", r.envelope);
     assert!(r.envelope.error.unwrap().contains("weights.freshness"));
+    // An absolute path outside home: no candidate is there, so the rule would protect nothing. Refused too.
+    let r = set(
+        &ctx,
+        r#"{"v":1,"rules":[{"when":{"under":"/git/app"},"then":"never"}]}"#,
+    );
+    assert_eq!(r.exit, ExitCode::Usage, "{:?}", r.envelope);
+    // A full path in home without its first slash: it would be read as a folder in home, and protect nothing.
+    let home = ctx.cfg.state.join("test-owner-home");
+    let slashless = home.to_str().unwrap().trim_start_matches('/');
+    let r = set(
+        &ctx,
+        &format!(r#"{{"v":1,"rules":[{{"when":{{"under":"{slashless}/git"}},"then":"never"}}]}}"#),
+    );
+    assert_eq!(r.exit, ExitCode::Usage, "{:?}", r.envelope);
     assert!(!file.exists());
 
     // Weights and a never rule are free: rev 1; the never rule beats CW4; the terms name the rubric.

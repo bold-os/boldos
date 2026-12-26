@@ -310,12 +310,12 @@ pub struct Eval {
 }
 
 /// `ended` is `last_ended` from before the check. When a switch ended meanwhile, the answer is about the Mac before that
-/// end: it is dropped, and the check stays due.
-pub(crate) fn record_eval(ctx: &Ctx, e: &Eval, ended: Option<String>) {
+/// end: it is dropped, and the check stays due. False when it was dropped.
+pub(crate) fn record_eval(ctx: &Ctx, e: &Eval, ended: Option<String>) -> bool {
     let cfg = &ctx.cfg;
     let lock = status_lock();
     if last_ended(cfg) != ended {
-        return;
+        return false;
     }
     // Under `updates: host` a check reads no feed: it does not count, so one is due once the file is gone.
     let (checked, checked_ms) = match e.state {
@@ -374,6 +374,7 @@ pub(crate) fn record_eval(ctx: &Ctx, e: &Eval, ended: Option<String>) {
         obj(vec![("step", s("check")), ("state", s(e.state.as_str()))]),
         None,
     );
+    true
 }
 
 /// The file says the last switch rolled back. Under `updates: host` nothing reads a feed that would say it again
@@ -551,6 +552,28 @@ pub fn check_due(cfg: &Config, every: Duration) -> bool {
         .filter(|_| UpdateState::of(&v) != Some(UpdateState::HostManaged));
     let age = at.map(|t| now_ms().saturating_sub(t));
     age.is_none_or(|a| a < 0 || a >= every.as_millis() as i64)
+}
+
+/// The timer's own last check, apart from `checked_ms`, which every check writes (the dashboard's home page too).
+const TIMER_MS: &str = "timer_ms";
+
+/// The timer checked now. One with no answer counts as an older one, so the next comes after `NO_ANSWER_RETRY`.
+pub(crate) fn record_timer(ctx: &Ctx, every: Duration) {
+    let _lock = status_lock();
+    let early = if no_answer(&read_status(&ctx.cfg)) {
+        every.saturating_sub(NO_ANSWER_RETRY)
+    } else {
+        Duration::ZERO
+    };
+    let at = now_ms().saturating_sub(early.as_millis() as i64);
+    write_fields(ctx, vec![(TIMER_MS, store::ni(at))]);
+}
+
+/// Is the timer's own check due: never done, or `every` old?
+pub(crate) fn timer_due(cfg: &Config, every: Duration) -> bool {
+    let at = read_status(cfg).get(TIMER_MS).and_then(Value::as_i64);
+    at.map(|t| now_ms().saturating_sub(t))
+        .is_none_or(|a| a < 0 || a >= every.as_millis() as i64)
 }
 
 /// How often the timer checks the feed: the owner's `update.check-minutes` when set, else the preset's default (every

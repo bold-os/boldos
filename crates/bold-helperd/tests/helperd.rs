@@ -170,6 +170,67 @@ fn txn_of(r: &Response) -> String {
     r.envelope.data.as_ref().unwrap().str_of("txn").unwrap()
 }
 
+/// A service that its supervisor holds back after the Mac's start (the load gate) says `waiting` in `boldos verify` and is
+/// not red, while that can last. It is red after that, and when it was started and ended. The read of an update's health
+/// has it red in each case: a program that has not run proves nothing about a release.
+#[test]
+fn a_service_before_its_first_start_is_waiting_and_not_red() {
+    let root = temp_root();
+    let mut cfg = config(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let cat = |name: &str, file: &str| {
+        let p = root.join(name);
+        std::fs::write(&p, format!("#!/bin/sh\ncat '{}/{file}'\n", root.display())).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    };
+    cfg.sup_exe = cat("fake-sup", "status");
+    cfg.sysctl = cat("fake-sysctl", "boottime");
+    let rig = Rig {
+        root: root.clone(),
+        server: Some(Server::start(cfg.clone()).unwrap().reconciled()),
+    };
+    std::fs::create_dir_all(rig.state().join("registry")).unwrap();
+    std::fs::write(
+        rig.state().join("registry/root.json"),
+        r#"{"format":1,"rows":[{"id":"cpu-ledger"}]}"#,
+    )
+    .unwrap();
+    let gate = "load gate: load1 12.0 >= 10; opens by 09:10 at the latest";
+    for (state, why, up_s, red) in [
+        ("waiting", gate, 60, false),
+        ("waiting", gate, 3600, true),
+        ("waiting", "after db", 60, true),
+        ("backoff", gate, 60, true),
+        ("failed", gate, 60, true),
+    ] {
+        std::fs::write(
+            root.join("status"),
+            format!(
+                r#"{{"ok":true,"children":[{{"id":"cpu-ledger","state":"{state}","why":"{why}"}}]}}"#
+            ),
+        )
+        .unwrap();
+        let boot = bold_proto::time::now_s() as i64 - up_s;
+        std::fs::write(
+            root.join("boottime"),
+            format!("{{ sec = {boot}, usec = 0 }}\n"),
+        )
+        .unwrap();
+        let checks = rig.owner("verify", obj(vec![])).envelope.checks;
+        let l = checks
+            .iter()
+            .find(|l| l.check == "root.row.cpu-ledger")
+            .unwrap();
+        assert_eq!(
+            (l.got.as_str(), l.failed()),
+            (state, red),
+            "{up_s} s: {l:?}"
+        );
+        assert!(bold_helperd::rootsup::verify_lines(&cfg)[0].failed());
+    }
+}
+
 /// Security fix (audit 2026-12-16): helperd refuses the web class every verb the table does not mark for the
 /// dashboard (`Surfaces::web`). Before, the web class could call any verb its tier allowed, and only bold-web held
 /// the list. `secret.resolve` stays the command line's only.

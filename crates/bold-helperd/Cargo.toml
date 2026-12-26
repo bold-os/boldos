@@ -26,6 +26,10 @@ bold-lifeboat-contract = { path = "../bold-lifeboat-contract" }
 # the guest (docs/parts/guestlink.md). First-party; its own `nix` features (`socket`, `poll`) are already vendored.
 bold-guestlink = { path = "../bold-guestlink" }
 nix = { version = "=0.32.0", default-features = false, features = ["dir", "fs", "signal", "socket", "user"] }
+# The disk report's folder reader: `dua_core::read_dir`, a safe API on macOS's `getattrlistbulk` (names, sizes and times of
+# many files in one call; std needs one `lstat` for each file). Used only in fastwalk.rs, by the worker that runs as the
+# owner. Compared with dfdu, jwalk and std on 2026-12-26 (docs/decisions.md). See vendor/boldos-crates/README.md.
+dua-core = "=7.1.0"
 
 [lints.rust]
 unsafe_code = "forbid"

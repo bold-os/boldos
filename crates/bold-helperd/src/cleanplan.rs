@@ -352,6 +352,15 @@ pub fn verdict(c: &Candidate, bd: Band, st: &Settings, now: u64) -> Verdict {
         .map(|(rule, why)| (rule, whole, why))
         .or_else(|| band_win().filter(|(rule, ..)| accepts(&c.kind, *rule)));
     match auto {
+        // Outside the code folders only a mark (or BoldOS's own leftover) lets it go: nobody said that folder is for code.
+        Some((rule, _, why)) if c.swept && !matches!(rule, Rule::Cw0 | Rule::Cw1) => {
+            Verdict::Propose {
+                why: format!(
+                    "{}: {why} (outside the code folders, so it is only proposed)",
+                    rule.name()
+                ),
+            }
+        }
         Some((rule, step, why)) if st.mode.deletes() => Verdict::Auto { rule, step, why },
         Some((rule, _, why)) => Verdict::Propose {
             why: format!(
@@ -413,6 +422,25 @@ mod tests {
             kb: Some(10 * GB / 1024),
             ..Candidate::default()
         }
+    }
+
+    /// What only the deep sweep found is proposed in every band; a mark, and BoldOS's own leftover, let it go.
+    #[test]
+    fn what_the_sweep_found_is_only_proposed_until_it_is_marked() {
+        let s = st();
+        let mut c = cargo(30 * 24);
+        assert_eq!(verdict(&c, Band::Plenty, &s, NOW).name(), "auto");
+        c.swept = true;
+        for bd in [Band::Plenty, Band::Moderate, Band::Low, Band::Critical] {
+            let v = verdict(&c, bd, &s, NOW);
+            assert_eq!(v.name(), "propose");
+            assert!(v.why().contains("CW4"), "{}", v.why());
+        }
+        c.mark = Some((MarkKind::Expendable, "by agent".into()));
+        assert_eq!(verdict(&c, Band::Plenty, &s, NOW).name(), "auto");
+        c.mark = None;
+        c.kind = "reap".into();
+        assert_eq!(verdict(&c, Band::Plenty, &s, NOW).name(), "auto");
     }
 
     /// The marks: the research's numbers, capped for large disks; the owner's GB win.

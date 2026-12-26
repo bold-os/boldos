@@ -32,6 +32,12 @@ struct Rig {
     cfg: Config,
 }
 
+/// A `sysctl` that says: this Mac started `up_s` seconds ago.
+fn started(up_s: i64) -> String {
+    let boot = bold_proto::time::now_ms() / 1000 - up_s;
+    format!("echo '{{ sec = {boot}, usec = 0 }}'\n")
+}
+
 impl Rig {
     fn new() -> Rig {
         let root = std::env::temp_dir().join(format!(
@@ -77,6 +83,7 @@ impl Rig {
                  exit 0\n"
             ),
         );
+        script(&f.join("sysctl"), &started(3600));
         script(
             &f.join("codesign"),
             &format!("case \"$*\" in *--detached*) exec /usr/bin/codesign \"$@\";; esac\n\
@@ -129,6 +136,7 @@ impl Rig {
         cfg.boldos_root = root.join("BoldOS");
         cfg.staging = root.join("staging");
         cfg.launchctl = f.join("launchctl");
+        cfg.sysctl = f.join("sysctl");
         cfg.codesign = f.join("codesign");
         cfg.pkgutil = f.join("pkgutil");
         cfg.curl = f.join("curl");
@@ -291,6 +299,7 @@ struct St {
     more: Vec<(&'static str, &'static str, &'static str, &'static str)>,
     /// The state of the root tree's `battery` row, when the test has one.
     root_row: Option<&'static str>,
+    just_started: bool,
     /// The feed's server does not answer.
     offline: bool,
     /// `power.disksleep` is red: a line that is red only after the switch, next to an older one.
@@ -385,6 +394,7 @@ impl Fake {
                 red_got: None,
                 more: Vec::new(),
                 root_row: None,
+                just_started: false,
                 offline: false,
                 disk_red: false,
                 lifeboat: None,
@@ -635,14 +645,18 @@ impl Host for Fake {
     }
     fn verify_root_rows(&self) -> Vec<VerifyLine> {
         let got = self.s.lock().unwrap().root_row;
-        let line = |g| {
+        let line = |state| {
+            let (g, why) = match state {
+                "load gate" => ("waiting", "load gate: load 9.0 of 8"),
+                other => (other, ""),
+            };
             VerifyLine::new(
                 "services",
                 "root.row.battery",
                 "running",
                 g,
                 g == "running",
-                "",
+                why,
             )
         };
         got.map(line).into_iter().collect()
@@ -655,6 +669,9 @@ impl Host for Fake {
     }
     fn online(&self) -> bool {
         !self.s.lock().unwrap().offline
+    }
+    fn just_started(&self) -> bool {
+        self.s.lock().unwrap().just_started
     }
     fn verify_modules(&self) -> Vec<VerifyLine> {
         let (red, red_got, disk_red) = {
@@ -1077,6 +1094,58 @@ fn the_automatic_apply_waits_then_takes_the_version_again() {
     );
     rig.feed("0.3.0", b"a signed pkg");
     assert_eq!(decide(), Apply::Run("0.3.0".into()));
+}
+
+/// The automatic apply waits until the load gate of the Mac's start is open for sure, and so does the check before it: a
+/// check that ran too early would be used up, and a Mac that starts each morning would never update.
+#[test]
+fn the_automatic_apply_and_its_check_wait_after_the_macs_start() {
+    use bold_helperd::auto::{self, Apply};
+    let rig = Rig::new();
+    rig.feed("0.2.0", b"a signed pkg");
+    let day = std::time::Duration::from_secs(24 * 3600);
+    let start = |up_s| script(&rig.root.join("fake/sysctl"), &started(up_s));
+    start(60);
+    assert!(
+        update::check_now(&rig.cfg, day),
+        "by hand: no reason to wait"
+    );
+    set_pref(&rig, "update.auto", "apply");
+    for (up_s, runs) in [(60, false), (3600, true)] {
+        start(up_s);
+        assert_eq!(update::check_now(&rig.cfg, day), runs, "{up_s} s");
+        let got = auto::apply_decision(&rig.cfg, &update::evaluate(&rig.cfg));
+        assert_eq!(got == Apply::Run("0.2.0".into()), runs, "{up_s} s: {got:?}");
+        assert_eq!(matches!(got, Apply::Skip("just_started", _)), !runs);
+    }
+    // The owner opens the dashboard each morning, and its home page checks: the timer's own check is still due.
+    start(300);
+    update::check(&rig.ctx());
+    start(700);
+    assert!(update::check_now(&rig.cfg, day));
+    update::timer_check(&rig.ctx(), day);
+    assert!(!update::check_now(&rig.cfg, day), "once a day");
+}
+
+/// A timer check that got no answer is due again soon, also when a check by hand got one meanwhile.
+#[test]
+fn a_timer_check_with_no_answer_is_not_the_check_of_the_day() {
+    let mut rig = Rig::new();
+    rig.feed("0.2.0", b"a signed pkg");
+    let day = Duration::from_secs(24 * 3600);
+    let online = rig.cfg.curl.clone();
+    rig.cfg.curl = rig.root.join("fake/curl-offline");
+    script(&rig.cfg.curl, "exit 7\n");
+    update::timer_check(&rig.ctx(), day);
+    assert!(!update::check_now(&rig.cfg, day), "not at every tick");
+    rig.cfg.curl = online;
+    update::check(&rig.ctx());
+    let f = update_status::status_path(&rig.cfg);
+    let mut v = bold_proto::json::parse(&std::fs::read_to_string(&f).unwrap()).unwrap();
+    let at = v.get("timer_ms").and_then(Value::as_i64).unwrap() - 16 * 60_000;
+    v.set("timer_ms", bold_proto::json::n(at as f64));
+    std::fs::write(&f, bold_proto::json::to_string(&v)).unwrap();
+    assert!(update::check_now(&rig.cfg, day));
 }
 
 /// A service that was down before the switch is not the release's fault, whichever release wrote the journal.
@@ -1911,6 +1980,45 @@ fn a_release_whose_root_row_stops_running_is_not_committed() {
         if end == End::Restarting {
             assert!(rig.journal().contains("services.root.row.battery"));
         }
+    }
+}
+
+/// A busy Mac that just started: the load gate can hold a root row for longer than the health check waits. The release goes
+/// back, but it is not marked bad: it is tried again. One whose root row fails is marked, and so is one whose row waits
+/// long after the start: the gate does not hold it.
+#[test]
+fn a_root_row_that_the_load_gate_holds_does_not_mark_the_release_bad() {
+    for (after, just_started, bad) in [
+        ("load gate", true, 0),
+        ("load gate", false, 1),
+        ("waiting", true, 1),
+        ("failed", true, 1),
+    ] {
+        let rig = Rig::new();
+        plists_box(&rig);
+        rig.stage("0.2.0");
+        let rel = rig.boldos().join("releases/0.2.0");
+        std::fs::create_dir_all(rel.join("libexec")).unwrap();
+        std::fs::write(rel.join("libexec/plists.sh"), old_plists_sh()).unwrap();
+        std::fs::write(rel.join("bin/bold-sup"), "sup v2\n").unwrap();
+        let old = Fake::new(&rig, "0.1.0", 10);
+        old.s.lock().unwrap().root_row = Some("running");
+        let (code, env) = update::apply(&rig.ctx(), &old, "t-gate");
+        assert_eq!(code, ExitCode::Ok, "{:?}", env.error);
+        let new = old.successor("0.2.0", 11, &rig);
+        new.s.lock().unwrap().root_row = Some(after);
+        new.s.lock().unwrap().just_started = just_started;
+        assert_eq!(
+            switch::resume(&rig.ctx(), &new),
+            Some(End::Restarting),
+            "{after}"
+        );
+        assert_eq!(switch::bad_versions(&rig.cfg).len(), bad, "{after}");
+        assert_eq!(
+            switch::retry_at(&rig.cfg, "0.2.0").is_some(),
+            bad == 0,
+            "{after}"
+        );
     }
 }
 
@@ -5970,6 +6078,9 @@ impl Host for Launchd<'_> {
     fn verify_apps(&self) -> Vec<VerifyLine> {
         self.fake.verify_apps()
     }
+    fn just_started(&self) -> bool {
+        self.fake.just_started()
+    }
     fn verify_root_rows(&self) -> Vec<VerifyLine> {
         self.fake.verify_root_rows()
     }
@@ -6495,6 +6606,24 @@ fn a_check_that_began_before_the_end_of_a_switch_does_not_replace_its_result() {
         ),
     );
     let ctx = rig.ctx();
+    let day = Duration::from_secs(24 * 3600);
+    let had = std::fs::read_to_string(&ended).unwrap();
+    std::fs::write(
+        &ended,
+        had.replacen(
+            '{',
+            &format!(r#"{{"checked_ms":{},"#, bold_proto::time::now_ms()),
+            1,
+        ),
+    )
+    .unwrap();
+    update::timer_check(&ctx, day);
+    assert!(
+        update::check_now(&rig.cfg, day),
+        "a dropped check of the timer is not its check of the day"
+    );
+    std::fs::write(&ended, had).unwrap();
+    std::fs::write(&status, r#"{"v":1}"#).unwrap();
     let (_, env) = update::check(&ctx);
     let said = |v: &Value| v.str_of("state");
     assert_eq!(said(&env.data.unwrap()).as_deref(), Some("rolled-back"));

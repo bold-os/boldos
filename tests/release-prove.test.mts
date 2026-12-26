@@ -39,9 +39,9 @@ if (verb === 'run') {
   else if (has('prefs --json')) console.log('{"id":"update.auto","value":"' + (m.auto ? 'apply' : 'off') + '"}');
   else if (has('boldos verify')) {
     if (fault === 'verify-down' && m.installed === process.env.V) console.log('NOT OK verify');
-    else { console.log('NOT OK verify\\n  ok   disk/free want=1 got=1\\n  RED  boot/power-autorestart want=1 got=2'); if (fault === 'red' && m.installed === process.env.V) console.log('  RED  apps/row want=running got=stopped'); }
+    else { console.log('NOT OK verify\\n  ok   disk/free want=1 got=1\\n  RED  boot/power-autorestart want=1 got=2'); if (fault === 'red' && m.installed === process.env.V) console.log('  RED  apps/row want=running got=stopped'); if (fault === 'waits' && m.installed === process.env.V) console.log('  wait services/root.row.x want=running got=waiting'); }
   }
-  else if (has('outage.py 3200')) console.log(fault === 'long-away' ? '12:00:00 hub=up HUB WAS AWAY 540.0 s' : fault === 'gone' ? '12:00:00 hub=up\\n12:00:09 hub=DOWN' : '12:00:00 hub=up HUB WAS AWAY 2.5 s');
+  else if (has('outage.py 4600')) console.log(fault === 'long-away' ? '12:00:00 hub=up HUB WAS AWAY 540.0 s' : fault === 'gone' ? '12:00:00 hub=up\\n12:00:09 hub=DOWN' : '12:00:00 hub=up HUB WAS AWAY 2.5 s');
   else if (has('bootsessionuuid')) console.log(m.boots);
   else if (has('shutdown -r')) { if (fault !== 'no-reboot') m.boots++; save(); }
   else if (has('boldos setup')) { m.setup = fault !== 'setup-half'; save(); if (fault === 'setup-fails') process.exit(3); }
@@ -160,6 +160,7 @@ test('a Mac that misbehaves is not proved', { timeout: 300_000 }, async (t) => {
     ['cut-soak', 'mes-back', /FAIL: 0\.1\.3 did not commit after the cut/],
     ['cut-mes-start', 'stays-open', /FAIL: the Mes upgrade stays open/],
   ] as typeof want).map(run));
+  await run(['cut-soak', 'waits', /FAIL: new red line: .*services\/root\.row\.x/]);
   await run(['base', 'closes-back', /FAIL: Mes did not stay 3/]);
   await run(['base', 'stays-open', /FAIL: the Mes upgrade stays open/]); // last: it replaces the image that the others start from
 });

@@ -6,7 +6,8 @@
 sleep. Change a setting from a script, and you never really know if it worked.
 
 BoldOS gets a spare Mac ready for agents: a Mac mini, or the old MacBook in your drawer. It is not an operating system. It
-installs on top of macOS, and nothing gets erased.
+installs on top of macOS, and nothing gets erased. Keep the MacBook's lid open: BoldOS does not support a closed lid, and
+a closed MacBook normally goes to sleep.
 
 > **This is alpha software, and things will break.** Do not put it on your only Mac, or on the Mac you need tomorrow.
 
@@ -38,7 +39,7 @@ Set up BoldOS on this Mac. Read https://boldos.co/install.md and follow it. Ask 
 You type the one `sudo` line yourself. The agent does not need your password.
 
 **What it changes:** you pick a preset at setup: `server` (a Mac for your agents only), `shared` (you use it too) or
-`personal`. With `server` or `shared`, sleep goes off (a MacBook: on mains power) and Remote Login (SSH) goes on. BoldOS adds
+`personal`. With `server` or `shared`, sleep goes off (a MacBook: on mains power, with the lid open) and Remote Login (SSH) goes on. BoldOS adds
 background services and hidden system accounts. You see the plan before any setting changes. FileVault is your choice: BoldOS records it, and never
 turns it on or off. With FileVault on, the Mac waits for you to unlock it after a restart.
 
@@ -60,11 +61,11 @@ Each line names what stands behind it: a command, a test, or a run with its date
 | Apps | Ollama installs. The catalogue also names Mes (not open source, needs its own licence) and the models built into macOS (`preowned`): they do not install from the public package yet. No containers. | `boldos app` |
 | Your own command | `boldos keep add <name> -- <command>` keeps an agent or a script running in your login session. | `docs/parts/keep.md`; tests in `keep.rs`; a run in a macOS 27.3 VM, 2026-12-24 |
 | Plugins | Commands from other sources that run as you. No store. | `boldos plugin`; `docs/parts/plugins.md` |
-| Dashboard | On loopback only. Not tested in a real browser on a real Mac. | `crates/bold-web/tests/e2e.rs` |
+| Dashboard | On loopback only. Setup ran in Safari in a VM. Not tested in a real browser on a real Mac. | `crates/bold-web/tests/e2e.rs`; runs in a macOS 27.3 and a macOS 26.6 VM, 2026-12-26 |
 | Agent tools | Needs and preferences, the key vault, the disk report, `room`, `slot`, simulators. | `boldos --help`; each part page says what is not verified |
 | Why it restarted | `boldos status` names the last restart, its cause and the services that are down. | tests in `restart.rs`; VM runs, 2026-12-24: a restart by a person, a macOS update from 27.2 to 27.3.1, a killed VM, a planted panic file |
 | FileVault | The Mac stops before the login. BoldOS's services work after the unlock. | a VM unlocked over SSH, 2026-12-24. Not run: the unlock at the screen, a fully encrypted disk |
-| Install by an agent | An agent can install BoldOS with the text of `boldos skill door-b`, and a person who runs one line. | one run in a VM with 0.1.95, 2026-12-24: it installed, and the person needed a second line. The text was corrected after that run, and the new text has not run |
+| Install by an agent | An agent can install BoldOS with the text of `boldos skill door-b`, and a person who runs one line. | one run in a macOS 27.3 VM with 0.4.2, 2026-12-26: it installed. The person needed a second line, because a key pressed during the install answered the question. That is corrected, and has not run again |
 | A browser for one job | `boldos browser run -- <command>` gives the command a headless browser with an empty profile and removes it after. | `docs/parts/browser.md`; one run with Chrome for Testing 159 in a macOS 27.3 VM, 2026-12-26 |
 | Not run | A real power cut. A killed VM is not the same. | |
 | Not built | BoldOS Cloud's side on the Mac. Containers. Intel support. | |

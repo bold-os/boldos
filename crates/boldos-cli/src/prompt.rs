@@ -35,6 +35,32 @@ impl Tty {
         })
     }
 
+    /// Keys pressed before the question (an Enter during the install) are not its answer. The whole lines are read, not
+    /// flushed: a flush also drops the end of input, and the question then waits for ever. False at the end of input.
+    fn drop_early_keys(&mut self) -> bool {
+        use nix::sys::{
+            select::{select, FdSet},
+            time::{TimeVal, TimeValLike},
+        };
+        use std::os::fd::AsFd;
+        let mut early = [0u8; 1024];
+        loop {
+            // Not `poll`: macOS answers it with POLLNVAL on /dev/tty.
+            let mut fds = FdSet::new();
+            fds.insert(self.file.as_fd());
+            let mut now = TimeVal::seconds(0);
+            if !matches!(select(None, &mut fds, None, None, &mut now), Ok(n) if n > 0) {
+                break;
+            }
+            if !matches!(self.file.read(&mut early), Ok(n) if n > 0) {
+                return false;
+            }
+        }
+        // What is left has no Enter yet.
+        let _ = nix::sys::termios::tcflush(&self.file, nix::sys::termios::FlushArg::TCIFLUSH);
+        true
+    }
+
     /// Start the guard child for `saved` (`TTY_GUARD`), with the terminal as its stdin.
     fn guard(&self, saved: &str) -> Option<Child> {
         Command::new("/bin/sh")
@@ -90,6 +116,9 @@ impl Human for Tty {
     }
 
     fn ask(&mut self, prompt: &str) -> Option<String> {
+        if !self.drop_early_keys() {
+            return None;
+        }
         let _ = write!(self.file, "{prompt}");
         let _ = self.file.flush();
         let mut line = String::new();
@@ -196,5 +225,103 @@ mod tests {
             (b"a".to_vec(), Edit::Done),
             "backspace drops a whole character"
         );
+    }
+
+    /// A key pressed during the install must not answer the question that comes after it.
+    #[test]
+    fn a_line_typed_before_the_question_is_not_its_answer() {
+        let p = nix::pty::openpty(None, None).unwrap();
+        let mut person = File::from(p.master);
+        let mut tty = Tty {
+            file: File::from(p.slave),
+        };
+        person.write_all(b"\nstray\n").unwrap();
+        let typing = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            let mut b = [0u8; 1];
+            while !seen.ends_with(b"Apply? ") {
+                person.read_exact(&mut b).unwrap();
+                seen.push(b[0]);
+            }
+            person.write_all(b"y\n").unwrap();
+            person
+        });
+        assert_eq!(tty.ask("Apply? ").as_deref(), Some("y"));
+        drop(typing.join().unwrap());
+    }
+
+    /// `printf 'y\n' | script -q /dev/null boldos ...`: the answer and the end of input (Ctrl-D) come before the question.
+    #[test]
+    fn an_end_of_input_before_the_question_does_not_hang() {
+        let p = nix::pty::openpty(None, None).unwrap();
+        let mut person = File::from(p.master);
+        let mut tty = Tty {
+            file: File::from(p.slave),
+        };
+        person.write_all(b"y\n\x04").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(tty.ask("Apply? ")));
+        let got = rx.recv_timeout(std::time::Duration::from_secs(5));
+        assert_eq!(got, Ok(None));
+    }
+
+    /// The real terminal device: macOS answers `poll` on `/dev/tty` with an error, and a pty in this process does not show it.
+    /// This test starts itself again under `script`, which gives it a terminal of its own.
+    #[test]
+    fn a_question_on_the_real_terminal_gets_the_answer_that_comes_after_it() {
+        const CHILD: &str = "BOLD_TEST_TTY_CHILD";
+        const NAME: &str =
+            "prompt::tests::a_question_on_the_real_terminal_gets_the_answer_that_comes_after_it";
+        if std::env::var_os(CHILD).is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let mut tty = Tty::open().unwrap();
+            let got = tty.ask("Apply? ");
+            tty.say(&format!("got={got:?}"));
+            return;
+        }
+        // What is typed before the question, and after it (None: the input ends before the question).
+        for (early, late, want) in [
+            ("", Some("y\n"), "got=Some(\"y\")"),
+            ("\n", Some("y\n"), "got=Some(\"y\")"),
+            ("y\nab", Some("n\n"), "got=Some(\"n\")"),
+            ("y\n", None, "got=None"),
+        ] {
+            let mut c = Command::new("/usr/bin/script")
+                .args(["-q", "/dev/null"])
+                .arg(std::env::current_exe().unwrap())
+                .args([NAME, "--exact", "--nocapture"])
+                .env(CHILD, "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut keys = c.stdin.take().unwrap();
+            keys.write_all(early.as_bytes()).unwrap();
+            let mut keys = late.is_some().then_some(keys);
+            let mut out = c.stdout.take().unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut b = [0u8; 256];
+                while let Ok(n @ 1..) = out.read(&mut b) {
+                    let _ = tx.send(String::from_utf8_lossy(&b[..n]).into_owned());
+                }
+            });
+            let mut seen = String::new();
+            let mut answer = late;
+            while let Ok(more) = rx.recv_timeout(std::time::Duration::from_secs(8)) {
+                seen += &more;
+                if seen.contains("Apply? ") {
+                    if let (Some(k), Some(a)) = (keys.as_mut(), answer.take()) {
+                        k.write_all(a.as_bytes()).unwrap();
+                    }
+                }
+                if seen.contains("got=") && seen.contains("test result") {
+                    break;
+                }
+            }
+            let _ = c.kill();
+            let _ = c.wait();
+            assert!(seen.contains(want), "{early:?} {late:?}: {seen}");
+        }
     }
 }

@@ -449,6 +449,26 @@ fn home_folders(d: &Value) -> String {
 }
 
 /// `disk`: the biggest places first, then the total that `disk clean` frees without asking.
+/// What the deep sweep of the home folder found outside the code folders, and when it ran.
+fn sweep(d: &Value) -> String {
+    let Some(v) = d.field("sweep") else {
+        return String::new();
+    };
+    let kb: f64 = d
+        .items("classes")
+        .filter_map(|c| c.num_of("kb_found_by_sweep"))
+        .sum();
+    let when = v.str_of("at").unwrap_or_else(|| "never".to_string());
+    let cut = match v.field("whole").and_then(Value::as_bool) {
+        Some(false) => " (it did not finish, so there can be more)",
+        _ => "",
+    };
+    format!(
+        "build output outside the code folders: about {} (last sweep of the home folder: {when}){cut}\n",
+        about_kb(kb)
+    )
+}
+
 fn disk(d: &Value) -> String {
     let home = d.str_of("home").unwrap_or_default();
     let short = |p: String| match p.strip_prefix(&home) {
@@ -544,6 +564,7 @@ fn disk(d: &Value) -> String {
     if d.field("complete").and_then(Value::as_bool) == Some(false) {
         t.push_str("(the scan is not complete: a size with + is at least that)\n");
     }
+    t.push_str(&sweep(d));
     t.push_str(&accounting(d));
     t.push_str(&growth(d));
     t.push_str(&vm_images(d));

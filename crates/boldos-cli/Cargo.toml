@@ -24,7 +24,7 @@ bold-lifeboat-contract = { path = "../bold-lifeboat-contract" }
 # itself is std's File::try_lock (flock(2)). nix is already vendored for bold-helperd and boldos.
 # `boldos sim run` and `browser run`: signal (sigwait on a blocked mask, killpg of the job's own process groups;
 # bold-helperd has it too).
-nix = { version = "=0.32.0", default-features = false, features = ["fs", "signal", "user"] }
+nix = { version = "=0.32.0", default-features = false, features = ["fs", "poll", "signal", "term", "user"] }
 
 # The round-trip test runs helperd's server in-process, on a real socket, and drives the real `boldos` binary.
 [dev-dependencies]

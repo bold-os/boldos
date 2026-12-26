@@ -19,6 +19,72 @@ name: what changes, in a few words
 
 <!-- The next version: add its section just below this line, as "## X.Y.Z". -->
 
+## 0.4.3
+
+This update restarts BoldOS's own services. Your apps keep running, and the Mac does not restart. "Restarts" below says
+what an item restarts besides that.
+
+verify: a service that waits for its first start is not red
+- Why: just after the Mac starts, BoldOS holds some services back while the Mac is busy, for 10 minutes at most. A healthy
+  new install showed a red line for that time. The line now says `waiting`. A service that starts and fails is red, and so
+  is one that still waits 11 minutes after the start of the Mac. An update is judged as before
+- Restarts: nothing
+- Check: `boldos verify` in the first minutes after a restart of a busy Mac shows `wait`, not `RED`
+
+updates: no automatic update just after the Mac starts
+- Why: on a busy Mac that just started, a healthy service can wait longer than the update's health check does. The update
+  then went back, and the good release was marked bad on that Mac. An automatic update now waits until 11 minutes after the start.
+  An update by hand can still go back in that time, but a release
+  that went back only because a service still waited for its first start is no longer marked bad
+- Restarts: nothing
+
+disk rules: a folder that has nothing to do with your home folder is refused
+- Why: a rule such as `"under":"/git/app"` was saved and protected nothing. Write `git/app`, `~/git/app` or the full path
+- Do: run `boldos disk rubric`. If a saved rule has such a path, it still does nothing: set the rules again with the right
+  path. BoldOS can ask for your approval, because a rule goes away
+- Only when: you wrote your own disk rules
+- Restarts: nothing
+- Check: `boldos disk rubric` shows your folders
+
+dashboard: "Signed out" only when it is true
+- Why: when the dashboard did not answer, the page said "Signed out", but the session could stay open for up to 12 hours.
+  Also, after two quick actions a table could show the older state, or hide the error of one of them
+- Do: reload an open dashboard page, then sign in again. Until then it runs the old page
+- Restarts: the dashboard
+- Check: "Sign out" shows the sign-in page
+
+dashboard: the first setup is easier
+- Why: a new Mac opened on a long list of checks, and the installer did not say that setup needs an approval passphrase. The
+  page asked for the passphrase also when none was set, and Safari offered to make one. It offered apps that this package
+  cannot install. A red check stood somewhere in the long list
+- Restarts: the dashboard
+- Check: a new Mac opens on Setup. The home page names each red check under "Needs attention"
+
+questions in Terminal: a key pressed too early is not the answer
+- Why: an Enter during the install answered `Apply? [y/N]` with "no", and an early "y" approved before you read the question.
+  A script that answers must now wait until the question shows
+- Restarts: nothing
+
+verify: a virtual Mac has no red line for the restart after a power cut
+- Why: a virtual Mac does not have that setting, so `verify` could never be green there
+- Only when: this Mac is a virtual machine
+- Restarts: nothing
+- Check: `boldos verify boot` shows `power-autorestart` as `not applicable`
+
+MacBook: two texts say what is true
+- Why: the texts did not say that a closed lid is not supported: a closed MacBook normally goes to sleep. They also promised
+  to hold the charge at 80%, and no run on a real MacBook has shown that
+- Only when: this Mac is a MacBook
+- Restarts: nothing
+
+disk report: it finds build output anywhere in your home folder, and it is faster
+- Why: `boldos disk` looked for build output only in the usual code folders (`git`, `src`, `code` and a few more). On one Mac a
+  target folder outside them held about 520 GiB, and the report did not name it. It also read one file at a time. Now it reads
+  many files with one call and several folders at once
+- Do: run `boldos disk`. The first report looks through the whole home folder, so it takes longest. It looks again every 7 days
+- Restarts: nothing
+- Check: `boldos disk` has a line about the sweep, and shows how much build output only the sweep found
+
 ## 0.4.2
 
 This update restarts BoldOS's own services: the helper, the dashboard, the supervisors and the lifeboat. Your apps keep

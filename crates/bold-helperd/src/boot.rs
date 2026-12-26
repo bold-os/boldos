@@ -177,8 +177,8 @@ const AR_WANT: &str =
 
 /// `boot/power-autorestart`, pure. `pmset`: `pmset -g` output, or why it did not answer. `chassis`:
 /// `manifest::host_chassis`. A MacBook has no such setting, so its absence there is a fact, not a failure
-/// (a MacBook, 2026-12-21: `verify` could never pass). On a desktop, or with no settings in the text, it stays red.
-pub fn autorestart_line(pmset: Result<&str, String>, chassis: &str) -> VerifyLine {
+/// (a MacBook, 2026-12-21: `verify` could never pass), and so in a virtual Mac (`guest`). On a desktop, or with no settings in the text, it stays red.
+pub fn autorestart_line(pmset: Result<&str, String>, chassis: &str, guest: bool) -> VerifyLine {
     let l = |got: &str, ok: bool, detail: &str| line("power-autorestart", AR_WANT, got, ok, detail);
     let settings = pmset
         .as_ref()
@@ -188,6 +188,11 @@ pub fn autorestart_line(pmset: Result<&str, String>, chassis: &str) -> VerifyLin
             "not applicable",
             true,
             "a MacBook has no autorestart setting; its battery carries it through a power cut",
+        ),
+        Ok(None) if guest && settings => l(
+            "not applicable",
+            true,
+            "a virtual Mac has no autorestart setting; the Mac that runs it decides when it starts",
         ),
         Err(why) => l(&format!("unknown: {why}"), false, "pmset -g did not answer"),
         Ok(Some(0)) => l(
@@ -260,6 +265,7 @@ pub fn verify_lines(cfg: &Config) -> Vec<VerifyLine> {
         v.push(autorestart_line(
             p.as_deref().map_err(String::clone),
             crate::manifest::host_chassis(),
+            bold_sys::sysctl_int("kern.hv_vmm_present").is_some_and(|v| v != 0),
         ));
     }
     v
@@ -363,20 +369,33 @@ mod tests {
 
     #[test]
     fn autorestart_0_is_red_and_a_missing_or_unread_value_is_not_ok() {
-        assert!(autorestart_line(Ok(PMSET), "desktop").ok);
+        assert!(autorestart_line(Ok(PMSET), "desktop", false).ok);
         let off = autorestart_line(
             Ok(&PMSET.replace("autorestart          1", "autorestart          0")),
             "laptop",
+            false,
         );
         assert!(!off.ok && off.got == "autorestart 0", "{off:?}");
         let none = PMSET.replace(" autorestart          1\n", "");
-        let gone = autorestart_line(Ok(&none), "desktop");
+        let gone = autorestart_line(Ok(&none), "desktop", false);
         assert!(!gone.ok && gone.got.contains("not listed"), "{gone:?}");
-        let macbook = autorestart_line(Ok(&none), "laptop");
+        let macbook = autorestart_line(Ok(&none), "laptop", false);
         assert!(macbook.ok && macbook.got == "not applicable", "{macbook:?}");
+        // A virtual Mac has no such setting either; with the setting listed, it counts there too.
+        let guest = autorestart_line(Ok(&none), "desktop", true);
+        assert!(guest.ok && guest.got == "not applicable", "{guest:?}");
+        assert!(!autorestart_line(Ok(""), "desktop", true).ok);
+        assert!(
+            !autorestart_line(
+                Ok(&PMSET.replace("autorestart          1", "autorestart          0")),
+                "desktop",
+                true
+            )
+            .ok
+        );
         // No settings in the answer: unknown is never ok, on a MacBook too.
-        assert!(!autorestart_line(Ok(""), "laptop").ok);
-        let unk = autorestart_line(Err("timed out".into()), "laptop");
+        assert!(!autorestart_line(Ok(""), "laptop", false).ok);
+        let unk = autorestart_line(Err("timed out".into()), "laptop", false);
         assert!(!unk.ok && unk.got.starts_with("unknown"));
         assert!(AR_WANT.contains("never sets"));
     }

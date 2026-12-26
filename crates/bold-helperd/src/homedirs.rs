@@ -11,14 +11,12 @@
 //! works; after any error, also "not found", they show as denied.
 
 use crate::diskbase::{human, Fence};
+use crate::fastwalk::{self, Meta};
 use bold_proto::json::{self, arr, b, obj, s, Value};
 use bold_proto::time::fmt_ts;
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::os::macos::fs::MetadataExt as _;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -30,7 +28,6 @@ pub const BIG_KB: u64 = 10_000_000_000 / 1024;
 const LIST_CAP: usize = 60;
 const CHILD_CAP: usize = 30;
 const DENIED_CAP: usize = 20;
-const THREADS: usize = 4;
 /// macOS refuses this folder without Full Disk Access, and never asks the person about it.
 const PROBE: &str = "Library/Application Support/com.apple.TCC";
 /// The folders macOS can ask the person about when a program without Full Disk Access opens them.
@@ -133,7 +130,7 @@ struct Walk<'a> {
 }
 
 enum Listed {
-    Entries(Vec<(PathBuf, fs::Metadata)>),
+    Entries(Vec<(PathBuf, Meta)>),
     Refused(String),
 }
 
@@ -153,12 +150,11 @@ impl Walk<'_> {
             return self.refuse(d, NOT_OPENED);
         }
         let mut out = Vec::new();
-        match fs::read_dir(d) {
+        match fastwalk::list(d) {
             Ok(rd) => {
                 for e in rd {
-                    // DirEntry::metadata does not follow a symbolic link.
-                    match e.and_then(|e| Ok((e.path(), e.metadata()?))) {
-                        Ok(x) => out.push(x),
+                    match e {
+                        Ok((name, m)) => out.push((d.join(name), m)),
                         Err(e) => z.failed(&e),
                     }
                 }
@@ -178,28 +174,28 @@ impl Walk<'_> {
     }
 
     /// Count one entry. True when it is a folder to walk.
-    fn count(&self, path: &Path, m: &fs::Metadata, key: Key, z: &mut Sum) -> bool {
-        let id = (m.dev(), m.ino());
+    fn count(&self, path: &Path, m: &Meta, key: Key, z: &mut Sum) -> bool {
+        let id = m.id();
         if self.fence.fenced_name(path) {
             z.never += 1;
             return false;
         }
-        if !self.fence.same_volume(m) {
+        if !self.fence.on_volume(m.dev) {
             z.volumes += 1;
             return false;
         }
-        z.last_used = z.last_used.max(m.mtime().max(0) as u64);
-        if let Some((kb, partial)) = self.counted.places.get(&id).filter(|_| m.is_dir()) {
+        z.last_used = z.last_used.max(m.mtime);
+        if let Some((kb, partial)) = self.counted.places.get(&id).filter(|_| m.dir) {
             z.bytes += kb * 1024;
             z.cut |= partial;
             return false;
         }
-        let bytes = m.blocks() * 512;
+        let bytes = m.bytes;
         if self.counted.images.contains(&id) {
             z.bytes += bytes;
             return false;
         }
-        if !m.is_dir() && m.nlink() > 1 {
+        if !m.dir && m.nlink > 1 {
             if !self.counted.links.contains(&id) {
                 let mut l = crate::lock(&self.links);
                 let owner = l.entry(id).or_insert((key, bytes));
@@ -209,35 +205,47 @@ impl Walk<'_> {
         }
         z.bytes += bytes;
         z.rest += bytes;
-        if m.is_dir() && m.st_flags() & DATALESS != 0 {
+        if m.dir && m.flags & DATALESS != 0 {
             z.cloud += 1; // To list it would fetch it.
             return false;
         }
-        m.is_dir()
+        m.dir
     }
 
-    /// Everything in the folder `top` (which `count` took already).
-    fn walk(&self, top: &Path, key: Key) -> Sum {
-        let mut z = Sum::default();
-        let mut stack = vec![top.to_path_buf()];
-        while let Some(d) = stack.pop() {
-            if Instant::now() > self.deadline {
-                z.cut = true;
-                break;
-            }
-            match self.list(&d, &mut z) {
-                Listed::Refused(why) if d == top => z.refused = Some(why),
-                Listed::Refused(_) => z.denied += 1,
-                Listed::Entries(es) => {
-                    for (p, m) in es {
-                        if self.count(&p, &m, key, &mut z) {
-                            stack.push(p);
+    /// Everything in each folder of `todo` (which `count` took already), by its place in that list. When the time runs out,
+    /// the first ones are done.
+    fn walk(&self, todo: &[(usize, usize, PathBuf)]) -> HashMap<usize, Sum> {
+        let jobs = todo.iter().enumerate().map(|(i, t)| (i, t.2.clone()));
+        let parts = fastwalk::each(
+            jobs.collect(),
+            |sums: &mut HashMap<usize, Sum>, (i, d), more| {
+                let z = sums.entry(i).or_default();
+                if Instant::now() > self.deadline {
+                    z.cut = true;
+                    return;
+                }
+                let (t, c, top) = &todo[i];
+                match self.list(&d, z) {
+                    Listed::Refused(why) if d == *top => z.refused = Some(why),
+                    Listed::Refused(_) => z.denied += 1,
+                    Listed::Entries(es) => {
+                        for (p, m) in es {
+                            if self.count(&p, &m, (*t, *c), z) {
+                                more.push((i, p));
+                            }
                         }
                     }
                 }
-            }
+            },
+        );
+        let mut all: HashMap<usize, Sum> = HashMap::new();
+        for (i, z) in parts.into_iter().flatten() {
+            let sum = all.entry(i).or_default();
+            // `add` counts a refused part as one denied inside; here it is the folder itself.
+            sum.refused = sum.refused.take().or(z.refused.clone());
+            sum.add(&Sum { refused: None, ..z });
         }
-        z
+        all
     }
 
     /// The folders in `d`, each with its own blocks counted and whether to walk it. The files go to `loose`.
@@ -253,7 +261,7 @@ impl Walk<'_> {
         };
         let mut out = Vec::new();
         for (p, m) in es {
-            if !m.is_dir() {
+            if !m.dir {
                 self.count(&p, &m, key, loose);
                 continue;
             }
@@ -322,6 +330,14 @@ struct Top {
 }
 
 /// The home part of the report, and the KiB it located in no place and no VM image. `home` is a real path.
+/// The folders a walk must not open now, because macOS can ask the person about them; none with Full Disk Access.
+pub fn closed(home: &Path) -> Vec<PathBuf> {
+    match guarded(home) {
+        true => ASKED.iter().map(|p| home.join(p)).collect(),
+        false => Vec::new(),
+    }
+}
+
 pub fn report(home: &Path, fence: &Fence, counted: &Counted, deadline: Instant) -> (Value, u64) {
     report_from(home, fence, counted, deadline, BIG_KB)
 }
@@ -333,17 +349,14 @@ fn report_from(
     deadline: Instant,
     big_kb: u64,
 ) -> (Value, u64) {
-    let guard = guarded(home);
+    let shut = closed(home);
+    let guard = !shut.is_empty();
     let w = Walk {
         home,
         fence,
         counted,
         deadline,
-        closed: ASKED
-            .iter()
-            .filter(|_| guard)
-            .map(|p| home.join(p))
-            .collect(),
+        closed: shut.into_iter().collect(),
         links: Mutex::default(),
         denied: Mutex::default(),
     };
@@ -377,19 +390,7 @@ fn report_from(
         }
         tops.push(Top { path, z, children });
     }
-    let next = AtomicUsize::new(0);
-    let done: Mutex<Vec<(usize, Sum)>> = Mutex::default();
-    std::thread::scope(|sc| {
-        for _ in 0..THREADS.min(todo.len()) {
-            sc.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some((t, c, p)) = todo.get(i) else { break };
-                let z = w.walk(p, (*t, *c));
-                crate::lock(&done).push((i, z));
-            });
-        }
-    });
-    for (i, z) in crate::lock(&done).drain(..) {
+    for (i, z) in w.walk(&todo) {
         let (t, c, _) = todo[i];
         let child = &mut tops[t].children[c].1;
         child.refused = z.refused.clone();

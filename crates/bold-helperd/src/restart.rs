@@ -16,6 +16,7 @@
 use crate::{exec, Config};
 use bold_proto::json::{self, arr, obj, s, Value};
 use bold_proto::time::{days, fmt_ts, now_s, parse};
+use bold_proto::VerifyLine;
 use std::path::Path;
 use std::process::Command;
 use std::sync::OnceLock;
@@ -196,6 +197,33 @@ fn not_running(children: &[Value]) -> Vec<Value> {
             Some(obj(vec![("id", s(&c.str_of("id")?)), ("state", s(&state))]))
         })
         .collect()
+}
+
+/// A supervisor's load gate holds a service back for 10 minutes after the Mac's start at most (`GATE_AFTER_MS`,
+/// boldos/src/plan.rs), and the next tick starts it.
+const FIRST_START_S: i64 = 11 * 60;
+
+/// `boldos verify`: a service that the load gate holds (`waiting`, "load gate: ...") is not red while the gate can hold it.
+/// One that starts and fails reads `backoff` or `failed`, and one that waits for another service is red as before. The health
+/// of an update and of an app's install does not come here: a program that has not run proves nothing, so there the line
+/// stays red.
+pub fn allow_first_start(cfg: &Config, lines: &mut [VerifyLine]) {
+    let mut gated = lines
+        .iter_mut()
+        .filter(|l| l.want == "running" && l.got == "waiting" && l.detail.starts_with("load gate:"))
+        .peekable();
+    if gated.peek().is_none() {
+        return;
+    }
+    if just_started(cfg) {
+        gated.for_each(|l| l.ok = true);
+    }
+}
+
+/// The load gate can still hold a service back. False when the time of the Mac's start is not known.
+pub fn just_started(cfg: &Config) -> bool {
+    let up = crate::survive::boot_sec(cfg).map(|boot| now_s() as i64 - boot);
+    up.is_some_and(|s| (0..FIRST_START_S).contains(&s))
 }
 
 /// `status.restart`: `at`, `cause` (`asked`, `update`, `panic`, `no_shutdown`, `unknown`), `detail`, and

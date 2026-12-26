@@ -638,6 +638,7 @@ fn the_worker_binary_prints_a_report() {
                 "",
                 "",
                 "0",
+                r#"{"deep":true,"dirs":[]}"#,
                 "[]",
             ])
             .output()
@@ -1343,4 +1344,83 @@ fn a_place_that_is_in_use_is_recorded_as_kept() {
     assert!(rec[1].str_of("kept").unwrap().contains("is locked"));
     drop(build);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A cargo target dir by proof, with an empty repository that a build script made in it.
+fn target(dir: &Path) {
+    let git = dir.join("debug/build/btls-sys-0a1b/out/boringssl/.git");
+    std::fs::create_dir_all(git.join("objects")).unwrap();
+    std::fs::create_dir_all(git.join("refs/heads")).unwrap();
+    std::fs::write(git.join("HEAD"), "ref: refs/heads/master\n").unwrap();
+    std::fs::write(
+        dir.join("CACHEDIR.TAG"),
+        "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join(".rustc_info.json"), "{}").unwrap();
+}
+
+/// 520 GB of cargo output sat in `~/rs-m5/target/<lane>` and no report showed it: the search knew only the code folders,
+/// and the empty repositories that `btls-sys` makes would have held it. The first report sweeps the home folder, the next
+/// one only lists the folders it kept, a new neighbour is found with no sweep, and a clean takes them.
+#[test]
+fn build_output_outside_the_code_folders_is_found_kept_in_mind_and_cleaned() {
+    let (ctx, root) = rig("sweep");
+    let h = home(&root);
+    target(&h.join("rs-m5/target/lane-a"));
+    target(&h.join("git/app/target"));
+    std::fs::create_dir_all(h.join("rs-m5/target/corpus")).unwrap();
+    std::fs::write(h.join("rs-m5/target/corpus/seed"), "mine").unwrap();
+    old(&h);
+    let report = || call(&ctx, "disk", obj(vec![])).envelope.data.unwrap();
+    let found = |d: &Value, end: &str| -> Option<Value> {
+        let all = d.field("places").and_then(Value::as_arr).unwrap();
+        all.iter()
+            .find(|p| p.str_of("path").unwrap().ends_with(end))
+            .cloned()
+    };
+    let deep = |d: &Value| d.field("sweep").unwrap().field("deep").cloned();
+
+    let d = report();
+    assert_eq!(deep(&d), Some(b(true)));
+    assert!(
+        d.field("sweep").unwrap().get("dirs").is_none(),
+        "the list of folders stays with helperd"
+    );
+    let a = found(&d, "rs-m5/target/lane-a").expect("the sweep finds it");
+    assert_eq!(a.str_of("found_by").as_deref(), Some("sweep"));
+    assert_eq!(a.field("safe_to_delete"), Some(&b(true)), "{a:?}");
+    assert!(found(&d, "git/app/target")
+        .unwrap()
+        .get("found_by")
+        .is_none());
+
+    // The second report does not sweep, and still has it, with a neighbour made since.
+    target(&h.join("rs-m5/target/lane-b"));
+    target(&h.join("elsewhere/target"));
+    old(&h.join("rs-m5"));
+    let d = report();
+    assert_eq!(deep(&d), Some(b(false)));
+    assert!(found(&d, "lane-a").is_some() && found(&d, "lane-b").is_some());
+    assert!(found(&d, "elsewhere/target").is_none(), "no sweep ran");
+
+    // Another never-touch list: the next report sweeps again, and leaves what is fenced.
+    let set = obj(vec![("pref", s("disk.never-touch")), ("value", s("~/git"))]);
+    assert_eq!(call(&ctx, "prefs.set", set).exit, ExitCode::Ok);
+    let d = report();
+    assert_eq!(deep(&d), Some(b(true)));
+    assert!(found(&d, "elsewhere/target").is_some() && found(&d, "git/app/target").is_none());
+
+    let r = call(&ctx, "disk.clean", obj(vec![("class", s("build-output"))]));
+    assert_eq!(r.exit, ExitCode::Ok, "{:?}", r.envelope);
+    assert!(!h.join("rs-m5/target/lane-a").exists() && !h.join("rs-m5/target/lane-b").exists());
+    assert!(
+        h.join("rs-m5/target/corpus/seed").exists(),
+        "not build output"
+    );
+    assert!(h.join("git/app/target").exists(), "never touched");
+    assert!(records(&root)
+        .iter()
+        .any(|l| l.str_of("path").is_some_and(|p| p.ends_with("lane-a"))
+            && l.str_of("state").as_deref() == Some("deleted")));
 }

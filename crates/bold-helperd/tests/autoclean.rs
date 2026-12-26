@@ -583,7 +583,7 @@ fn a_damaged_file_of_choices_stops_every_delete_and_its_own_write() {
     };
     let set_rubric = |r: &Rig| {
         let v = json::parse("{\"v\":1}").unwrap();
-        bold_helperd::rubric::set(&r.ctx.cfg.state, &v, "person", 1).err()
+        bold_helperd::rubric::set(&r.ctx.cfg.state, None, &v, "person", 1).err()
     };
     type Write<'a> = &'a dyn Fn(&Rig) -> Option<String>;
     let rows: [(&str, &str, Write); 4] = [

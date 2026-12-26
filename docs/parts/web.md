@@ -63,6 +63,7 @@ How a link works (`crates/bold-helperd/src/dashboard.rs`, `crates/bold-web/src/s
 - The session token is 32 random bytes as hex. The page keeps it in memory and sends it as
   `Authorization: Bearer <token>`.
 - A reload or a closed tab ends the session in the browser. The owner signs in again.
+- "Sign out" ends the session on the server. Without its yes the page says "Not signed out" and keeps the session for another try.
 - On the server a session lasts 12 hours (`SESSION_TTL_MS`). `bold-web` keeps only the hash of the token, in
   `/var/boldos-web/sessions/`, mode 0600.
 
@@ -235,7 +236,8 @@ Verb names and arguments: `boldos schema verbs`.
 
 ## Limits and not verified
 
-- The dashboard is not tested in a real browser on a real Mac. The tests drive it over HTTP (`tests/e2e.rs`),
+- The dashboard is not tested in a real browser on a real Mac. In a macOS 27.3 VM and a macOS 26.6 VM, 2026-12-26, a person's way ran in Safari
+  with 0.4.2: sign-in through BoldOS.app, setup, plan, apply, home. The tests drive it over HTTP (`tests/e2e.rs`),
   and run the page script against a small fake page (`tests/dashboard.test.mts`).
 - No built path serves the dashboard beyond loopback. `bold-web` always binds `127.0.0.1`. `boldos expose` takes an
   app id, and the dashboard is not an app.

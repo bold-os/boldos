@@ -289,7 +289,8 @@ The switch writes one synced journal line before each side effect, in `<state>/u
 - **health-1.** The new helperd runs it at start, before it accepts a call. helperd, the dashboard, a restarted
   supervisor and each restarted row must run with a new pid from the new release (`lsof -d txt`, never `argv[0]`).
   The lifeboat and the root and apps supervisors, when the switch restarted them, must run from the new release. When it
-  restarted the root supervisor, each root row that ran before (`root_rows` in the journal) must run again.
+  restarted the root supervisor, each root row that ran before (`root_rows` in the journal) must run again. A row that says
+  `waiting` does not run: here it is red, also when `boldos verify` accepts it just after the Mac's start.
   The full verify must have no new red line. It retries for `update_health` (120 s). Health judges the module lines
   as `boldos verify` does: before setup, a module that was never applied is not red (`docs/parts/modules.md`).
   A module line that was already red before the switch does not count (see "Red before the switch").
@@ -347,6 +348,12 @@ ended with an error each minute. Five minutes with no internet in the soak would
 - **The switch goes back, but the version is not marked bad,** when only app rows, session agents or canaries are red, or when only
   verify lines are red and the feed's server does not answer. A program of the release that does not run, or a supervisor
   that does not answer, is always the release's fault.
+- **The same holds for a root row that the load gate holds** (`waiting`, detail `load gate: ...`), alone or beside red app rows. On a busy Mac that just started, the load gate
+  can hold a row whose supervisor the switch restarted for up to 10 minutes, and health waits 120 s. A row that `failed`, or that waits later than that, still marks the version.
+- The automatic apply does not start in the first 11 minutes after the Mac's start (`reason: just_started`), so it does not meet the gate. The periodic
+  check waits with it: a check that ran earlier would be used up, and a Mac that starts each morning would never update.
+  The timer keeps its own time (`timer_ms`): a check by the dashboard's home page or by `boldos update` does not put it off.
+  `boldos update apply` by hand can.
 - The automatic apply takes such a version again after 1, 6, 24 and 72 hours, at the first feed check after the pause. After the fifth rollback it stops: a person
   runs `boldos update apply`, or a newer version comes. A newer version never waits.
 - The new release decides this, and the old one reads `retry.json` after the rollback. A release before 0.1.95 does not

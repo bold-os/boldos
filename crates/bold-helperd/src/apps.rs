@@ -77,6 +77,20 @@ pub(crate) fn vars(cfg: &Config, app: &App, comp_dir: Option<&Path>) -> Vars {
 
 // ── verbs ──────────────────────────────────────────────────────────────────────────────────────
 
+/// The vault secret that the app's private download needs and does not have.
+fn missing_secret<'a>(cfg: &Config, cat: &'a Catalog, app: &App) -> Option<&'a str> {
+    let secret = cat.comp(app)?.auth.as_deref()?;
+    crate::vault::value_of(&cfg.state, secret)
+        .is_none()
+        .then_some(secret)
+}
+
+/// Is the app's bundled program in this release? True for an app that has none.
+fn in_release(cfg: &Config, app: &App) -> bool {
+    let Some(dir) = &app.bundled else { return true };
+    cfg.boldos_root.join("current/libexec").join(dir).is_dir()
+}
+
 pub fn list(cfg: &Config) -> (ExitCode, Envelope) {
     let cat = match catalogue_or_fail(cfg, "app") {
         Ok(c) => c,
@@ -86,12 +100,16 @@ pub fn list(cfg: &Config) -> (ExitCode, Envelope) {
         .apps
         .iter()
         .map(|a| {
+            let secret = missing_secret(cfg, &cat, a);
             obj(vec![
                 ("id", s(&a.id)),
                 ("name", s(&a.name)),
                 ("summary", s(&a.summary)),
                 ("tier", s(&a.tier)),
                 ("installed", b(receipt(cfg, &a.id).is_some())),
+                // `true` is no promise: nothing is fetched here.
+                ("installable", b(secret.is_none() && in_release(cfg, a))),
+                ("needs_secret", json::opt_s(&secret.map(str::to_string))),
                 ("desired", json::opt_s(&desired(cfg, &a.id))),
                 ("session_agent", b(a.session_agent.is_some())),
             ])

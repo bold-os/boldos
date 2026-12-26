@@ -119,6 +119,11 @@ fn last_switch(cfg: &Config) -> Option<(String, String, String, String)> {
     Some((f("mode"), f("from"), f("to"), f("result")))
 }
 
+/// The Mac started just now, and the automatic apply waits. The periodic check waits with it (`update::check_now`).
+pub fn waits_after_start(cfg: &Config) -> bool {
+    apply_on(cfg) && crate::restart::just_started(cfg)
+}
+
 /// Decide the automatic apply after the check `ev`.
 pub fn apply_decision(cfg: &Config, ev: &Eval) -> Apply {
     if !apply_on(cfg) || ev.state == UpdateState::Current {
@@ -174,6 +179,13 @@ pub fn apply_decision(cfg: &Config, ev: &Eval) -> Apply {
         return Apply::Skip(
             "profile",
             "update.apply is for the appliance profile only".into(),
+        );
+    }
+    // A switch can restart a supervisor, and its services would then wait longer than the health check does.
+    if waits_after_start(cfg) {
+        return Apply::Skip(
+            "just_started",
+            "the Mac started less than 11 minutes ago: boldos update apply takes it now".into(),
         );
     }
     // The switch restarts every app.

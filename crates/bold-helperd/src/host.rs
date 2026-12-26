@@ -409,6 +409,9 @@ impl Host for RealHost<'_> {
     fn verify_apps(&self) -> Vec<VerifyLine> {
         applines::verify_lines_with(&self.ctx.cfg, Budget::Long)
     }
+    fn just_started(&self) -> bool {
+        crate::restart::just_started(&self.ctx.cfg)
+    }
     fn verify_root_rows(&self) -> Vec<VerifyLine> {
         crate::rootsup::verify_lines_with(&self.ctx.cfg, Budget::Long)
     }

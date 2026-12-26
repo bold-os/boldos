@@ -52,7 +52,7 @@
 #   11 feed-signature         16 install         (installer failed)
 #   12 feed-times             17 wait-ready      (helperd did not answer in time)
 #      (also a feed that      18 setup           (boldos setup failed; its own exit code is in the line)
-#      does not parse)        19 verify          (boldos verify not 0, or the install state is not ready)
+#      does not parse)        19 verify          (boldos verify not 0, a service that does not start, or the install state is not ready)
 #   13 fetch-pkg              20 preflight       (this Mac does not meet a requirement; nothing was changed)
 #   64 usage                  77 root (not run as root)
 #
@@ -140,6 +140,7 @@ PKGUTIL=/usr/sbin/pkgutil INSTALLER=/usr/sbin/installer BOLDOS=/usr/local/bin/bo
 FDESETUP=/usr/bin/fdesetup SYSCTL=/usr/sbin/sysctl PMSET=/usr/bin/pmset CSRUTIL=/usr/bin/csrutil DF=/bin/df
 DSEDITGROUP=/usr/sbin/dseditgroup CAFFEINATE=/usr/bin/caffeinate
 VERIFY_WAIT=90   # seconds a red verify may take to turn green (the lifeboat starts after helperd answers)
+GATE_WAIT=720    # seconds a service may wait for its first start (verify itself makes it red 11 minutes after the Mac's start)
 PROTO="=https" WAIT=180 TMPROOT=/private/tmp
 NOW=$(date -u +%s)
 if [ "${BOLD_INSTALL_TEST:-}" = 1 ]; then
@@ -150,7 +151,7 @@ if [ "${BOLD_INSTALL_TEST:-}" = 1 ]; then
   [ -z "$T" ] || { PKGUTIL=$T/pkgutil INSTALLER=$T/installer BOLDOS=$T/boldos SPCTL=$T/spctl; }
   [ -z "$T" ] || { FDESETUP=$T/fdesetup SYSCTL=$T/sysctl PMSET=$T/pmset CSRUTIL=$T/csrutil DF=$T/df DSEDITGROUP=$T/dseditgroup CAFFEINATE=$T/caffeinate; }
   STATE=${BOLD_INSTALL_TEST_STATE:-$TMPROOT/boldos-install-test-state}   # never the real state directory in a test
-  VERIFY_WAIT=${BOLD_INSTALL_TEST_VERIFY_WAIT:-0}
+  VERIFY_WAIT=${BOLD_INSTALL_TEST_VERIFY_WAIT:-0} GATE_WAIT=${BOLD_INSTALL_TEST_GATE_WAIT:-0}
   PROTO="=https,file" WAIT=${BOLD_INSTALL_TEST_WAIT:-5} TMPROOT=${TMPDIR:-/tmp}
   NOW=${BOLD_INSTALL_TEST_NOW:-$NOW}
 else
@@ -420,18 +421,29 @@ fi
 
 # ── verify ──────────────────────────────────────────────────────────────────────────────────────────────────────
 # A red line can be a part that is still starting: the lifeboat starts after helperd answers, and its line is RED for
-# about a minute on a fresh install (m6, 2026-12-18). So a red verify (exit 2) is read again for up to VERIFY_WAIT s.
-waited=0
+# about a minute on a fresh install (m6, 2026-12-18). So a red verify (exit 2) is read again for up to VERIFY_WAIT s. One
+# with a service that waits for its first start (`wait`, not red) proves nothing yet: it is read again for up to GATE_WAIT s, and a
+# service that still waits then fails the step.
+waited=0 red=0
+waits() { sed -n 's/^ *wait \([a-z]*\/[^ ]*row\.[^ ]*\) .*/\1/p' "$W/verify.out" | tr '\n' ' ' | sed 's/ $//'; }
 while :; do
   "$BOLDOS" verify </dev/null >"$W/verify.out" 2>&1
   rc=$?
-  [ "$rc" = 2 ] && [ "$waited" -lt "$VERIFY_WAIT" ] || break
+  if [ "$rc" = 2 ]; then
+    [ "$red" -lt "$VERIFY_WAIT" ] || break
+    red=$((red + 5))
+  elif [ "$rc" = 0 ] && [ -n "$(waits)" ]; then
+    [ "$waited" -lt "$GATE_WAIT" ] || break
+    waited=$((waited + 5)) red=0
+  else
+    break
+  fi
   sleep 5
-  waited=$((waited + 5))
 done
 if [ "$rc" != 0 ]; then
   fail 19 verify "boldos verify exit $rc: $(grep -m1 '^[[:space:]]*RED' "$W/verify.out" | sed 's/^[[:space:]]*//' | cut -c1-200)"
 fi
+[ -z "$(waits)" ] || fail 19 verify "not started: $(waits)"
 STATE=""
 if "$BOLDOS" status --json </dev/null >"$W/status.json" 2>/dev/null; then
   STATE=$(plutil -extract data.last_change.state raw -o - "$W/status.json" </dev/null 2>/dev/null)

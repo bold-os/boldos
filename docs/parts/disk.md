@@ -70,6 +70,38 @@ The report looks at a list of places, not at the whole volume. `accounting` says
 
 Do not read a large figure as waste. It says where this report cannot help, and that another tool has to look.
 
+### The deep sweep: `data.sweep`
+
+The code roots are a fixed list, so build output in any other folder of the home was once not seen: on a developer's Mac
+(2026-12-26) `~/rs-m5/target` held about 520 GiB, and the report did not name it. So the first report also sweeps the whole
+home folder for build output (`crates/bold-helperd/src/sweep.rs`), by the same proofs.
+
+- **Slow once, then cheap.** The sweep keeps the folders that directly held build output (`sweep.json`). Every later call
+  only lists those, so a new target dir beside an old one is found with no walk. A new sweep is due after 7 days, after
+  24 hours when the last one was cut, and when `disk.never-touch` changes.
+- **What it never enters**: the fence, another volume, `~/Library`, hidden folders, `node_modules`, build output itself, a
+  folder whose content is only in the cloud, and, without Full Disk Access, the folders of `ASKED` (next section).
+- **Bounded**: 5 minutes (`SWEEP_BUDGET`), 3 million folders, 16 levels. A sweep that was cut says why in `cut` and in
+  `skipped`, and adds to the folders of the one before.
+- **More care outside the code folders.** A place that only the sweep found has `found_by: "sweep"`. The automatic pass only
+  proposes it, unless the owner marked it or it is a leftover of BoldOS's own delete.
+- `kb_found_by_sweep` in a class is the part that only the sweep found. The growth has it as its own row and does not call
+  it new.
+
+### How fast it is
+
+All the large walks (a place's size, the search, the sweep, the home folders) read folders through
+`crates/bold-helperd/src/fastwalk.rs`: macOS gives the names, sizes and times of many files in one call
+(`getattrlistbulk`, through the vendored crate `dua-core`), and up to 8 threads read folders at the same time. A small folder
+stays on one thread. The git checks of the worktrees run up to 8 at a time too. The same full report with the deep sweep, on a
+developer's Mac with 12.5 million entries and about 320 worktrees (2026-12-26), took 566 s before this and 183 s after, with
+the same places. Both ran by hand as the user, on a Mac in use.
+
+There is no cache of the scan. macOS keeps a log of changed folders (FSEvents), and some tools read only what it names. Measured
+on a developer's Mac that builds all day (2026-12-26), the log needed 30 s to go back 8 million events, about half an hour of
+its work, and then said that events were lost, so a full scan was needed anyway. A full read of its home folder, 12.5
+million entries, took 76 s. A smaller home is read in seconds.
+
 ### Home folders: `data.home_folders`
 
 Each top-level folder of the owner's home, the largest first, so the owner's own files are not one unknown
@@ -93,7 +125,7 @@ or more (`BIG_KB`).
 - **The fence holds** at every level: a never-touch path and another volume are counted (`never_touch`,
   `other_volumes_inside`), not named and not entered. A folder whose content is only in the cloud is not listed, because that
   would fetch it (`cloud_only_inside`).
-- **Time.** It runs last, on four threads, in what is left of `BUDGET`, `Library` and `git` first. `cut` marks a folder it did
+- **Time.** It runs last, in what is left of `BUDGET`, `Library` and `git` first. `cut` marks a folder it did
   not finish. At most 60 folders and 30 inside one are listed; the rest are `more_folders` and `more_kb`.
 - `places_cut` is true when the search for places or images was cut: their bytes can then be in `rest_kb`.
 
@@ -494,7 +526,7 @@ it; there is no such file until the first `set`, and the built-in rubric is in f
   by one, the one in force is kept as `<state>/disk/rubrics/rev-<n>.json`, and the answer names the new id.
 - The file: `v` 1; `weights` (`dead`, `lane_done`, `idle_days`, `size_gb`, `regret`, each -100 to 100); `caps`
   (`idle_days`, `size_gb`); `propose_min_gb`; `rules`, at most 64, each with `when`, `then` and `why`. `when` holds
-  any of `kind`, `class`, `place`, `under` (a folder under home, such as `git/app`, or `~` for all of it), `worktree` (`linked|main`) and
+  any of `kind`, `class`, `place`, `under` (a folder in your home folder, such as `git/app`, or `~` for all of it; a path outside it is refused), `worktree` (`linked|main`) and
   `idle_days_min` (whole days), and every fact given must hold. The first rule that matches wins.
 - **Free and asked.** Weights, caps and new `never` or `propose` rules only change the rank or tighten, so they are free.
   What widens the automatic delete is asked (exit 3, floor rule 3): a new or changed `auto` rule, a `never` or `propose`
@@ -552,7 +584,8 @@ What keeps a delete safe:
   `SourcePackages`. In `~/.cache` only the known cache folders go.
 - **A veto**, in the plan and again right before the delete: an entry named `.git` inside, git data above a fixed
   place (below home), another volume mounted inside, or a folder that could not be read in full. Unreadable means
-  keep.
+  keep. One `.git` is no veto: an empty repository that a build script made in a cargo dir's own `out/` (some crates run
+  `git init` there). It counts only at that path, with no object, ref, index or log in it (`made_by_a_build`).
 - **Idle**: nothing inside changed for `IDLE_HOURS` (72 hours). Cache entries are judged one by one.
 - **Not in use**: no process argument (`ps`) and no open file of the owner's processes (`lsof`) names the path.
   A cargo target dir must also give up every cargo lock (the lock probe above). If
@@ -626,6 +659,7 @@ is no such fact, and `boldos disk` shows no BACKED UP column.
 - `<state>/disk/sizes.json`: sizes by place and last use, so a place that was not used is not walked again.
 - `<state>/disk/history.json`: the totals of earlier reports (`v` 1, mode 0600), for the growth.
 - `<state>/disk/daily.json`: the daily report's state (the last try, the wait, the last run); no name from the report.
+- `<state>/disk/sweep.json`: the last deep sweep and the folders that held build output (`v` 1, mode 0600).
 - `<state>/disk/facts.json`: the decision facts of the last report (mode 0600), for `disk proposals`.
 - `<state>/disk/marks.json`: the marks (`v` 1), written only by `disk.mark`.
 - `<state>/disk/rubric.json`: the owner's rubric (`v` 1), written only by `disk.rubric.set`; older revisions in
@@ -661,6 +695,8 @@ is no such fact, and `boldos disk` shows no BACKED UP column.
   `tmutil isexcluded` with many paths on macOS 26, and that the owner may set the attribute from the disk worker's
   context (outside the login session).
 - The report does not scan `/`, only the places above and the home folder. The code roots are fixed: the owner cannot add one.
+  Git worktrees and folders with another tool's cache tag are searched only there: the deep sweep looks for build output alone.
+- A new folder of build output, in a folder that held none, is seen by the next sweep: up to 7 days later.
 - Not built: a Time Machine exclusion for a place that is not regenerable (models, VM disks). The rename-aside step
   is for cargo target dirs only.
 - Cargo target dirs, tested with a real cargo 1.100.1 in test mode (`tests/cargo_target.rs`). A build whose build
@@ -701,6 +737,8 @@ is no such fact, and `boldos disk` shows no BACKED UP column.
 
 - `crates/bold-helperd/src/disk.rs`: the worker, the report, the classes, the checks, the cleanup, the native prunes.
 - `crates/bold-helperd/src/diskbase.rs`: what every walk shares: the fence, a folder's size, a place's id.
+- `crates/bold-helperd/src/fastwalk.rs`: how a walk reads folders: the bulk call and the threads.
+- `crates/bold-helperd/src/sweep.rs`: the deep sweep and the folders it keeps.
 - `crates/bold-helperd/src/vmdisk.rs`: the VM images, their block maps and the sharing groups.
 - `crates/bold-helperd/src/unaccounted.rs`: the used space that the report does not explain.
 - `crates/bold-helperd/src/homedirs.rs`: the home folders, the denied ones and the privacy probe.

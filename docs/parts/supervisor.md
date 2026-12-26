@@ -86,6 +86,10 @@ The rules. Code enforces each one (`crates/bold-helperd/src/rootsup.rs`, `regist
 - The root supervisor refuses every state-changing verb unless the peer is root (`--svc-uid 0`). helperd's `svc.*`
   verbs read the main tree only, so no verb of helperd can start, stop or restart a root row. `boldos status` shows the
   tree (`root_tree`), and `boldos verify` and the dashboard show one `root.row.<id>` line for each row, read-only.
+- A row that the load gate holds says `waiting`. For the first 11 minutes after the Mac's start that is not red in
+  `boldos verify` and on the dashboard; after them it is (`allow_first_start`, `restart.rs`). The rows of apps
+  (`apps/row.<id>`) follow the same rule. A row that starts and fails is red. When its supervisor starts new in that time, the
+  gate holds the row again, so its fault shows after the gate opens. A row that waits for another row (`after`) is red.
 - The lifeboat needs no new rule. A root row's process is uid 0 and runs from `/Library/BoldOS/`, and both are
   protected (`docs/parts/lifeboat.md`).
 

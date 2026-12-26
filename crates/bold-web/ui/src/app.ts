@@ -20,6 +20,8 @@ interface Answer { exit: number; envelope?: Envelope; error?: string; suggestion
 let session: string | null = null;
 // Counts each change of the screen. A screen that waited for an answer draws only when it is still the present one.
 let view = 0;
+// Counts each draw of a table that an action draws again on its own screen. Of two that overlap, only the newer one draws.
+let draws = 0;
 // Approvals this page asked for (exit 3): kept for the retry buttons. `approval` is the helperd view of every one waiting.
 const approvals: { verb: string; args: Obj; plan: string | null; run: string; why: string }[] = [];
 
@@ -133,7 +135,7 @@ function checkTable(checks: Check[]): HTMLElement {
     const warn = !info && c.ok && c.got.startsWith("warn:");
     const cls = info ? "info" : warn ? "warn" : c.ok ? "ok" : "bad";
     t.append(el("tr", {}, el("td", {}, c.module), el("td", { class: "mono" }, c.check),
-      el("td", {}, c.want), el("td", {}, c.got), el("td", { class: cls }, info ? "info" : warn ? "warn" : c.ok ? "ok" : "red")));
+      el("td", {}, c.want), el("td", {}, c.got), el("td", { class: cls }, info ? "info" : warn ? "warn" : !c.ok ? "red" : c.got === "waiting" ? "waiting" : "ok")));
   }
   return t;
 }
@@ -141,7 +143,7 @@ function checkTable(checks: Check[]): HTMLElement {
 // ── the passphrase dialog (a hidden input, never window.prompt) ──────────────────────────────────
 function askPassphrase(why: string): Promise<string | null> {
   return new Promise((resolve) => {
-    const input = el("input", { type: "password", autocomplete: "off", required: "" }) as HTMLInputElement;
+    const input = el("input", { type: "password", autocomplete: "current-password", required: "" }) as HTMLInputElement;
     const form = el("form", { method: "dialog" },
       el("p", {}, why),
       el("p", { class: "note" }, "The approval passphrase, not your macOS password. helperd checks it."),
@@ -225,6 +227,14 @@ function lifeboatPanel(d: Obj): (HTMLElement | null)[] {
 }
 
 // ── screens ──────────────────────────────────────────────────────────────────────────────────────
+// A new Mac opens on Setup, one time: after that the person goes where they want.
+let sentToSetup = false;
+
+function noPassphrase(): HTMLElement {
+  return el("p", {}, "Set the approval passphrase first. Open Terminal and run ", el("code", {}, "sudo boldos approval passphrase set"),
+    ". Terminal asks for your Mac password, then two times for a new passphrase.");
+}
+
 async function home(): Promise<void> {
   const at = view;
   show(el("h1", {}, "Verified state"), el("p", {}, "Loading."));
@@ -235,8 +245,14 @@ async function home(): Promise<void> {
   const d = obj(st.envelope?.data);
   const last = obj(d.last_change);
   const state = str(last.state) || "unknown";
+  if (state === "needs_decisions" && !sentToSetup) {
+    sentToSetup = true;
+    location.hash = "#/setup";
+    return;
+  }
   const checks = ver.envelope?.checks ?? [];
-  const red = checks.filter((c) => !c.ok && c.want !== "info").length;
+  const reds = checks.filter((c) => !c.ok && c.want !== "info");
+  const red = reds.length;
   const services = checks.filter((c) => c.module === "services" || c.check.startsWith("row.") || c.check.startsWith("session_agent."));
   const others = checks.filter((c) => !services.includes(c));
 
@@ -259,9 +275,10 @@ async function home(): Promise<void> {
       survival),
     st.exit === 0 ? null : result(st),
     str(d.approval_passphrase) === "unset"
-      ? el("p", {}, "No approval passphrase is set. Run ", el("code", {}, "sudo boldos approval passphrase set"), " in Terminal.")
+      ? noPassphrase()
       : null,
     state === "needs_decisions" ? el("p", {}, "This Mac waits for its setup decisions. ", el("a", { href: "#/setup" }, "Open setup")) : null,
+    ...(red ? [el("h2", {}, "Needs attention"), checkTable(reds)] : []),
     ...lifeboatPanel(d),
     el("h2", {}, "Checks"),
     ver.exit === 0 || ver.exit === 2 ? checkTable(others) : result(ver),
@@ -293,6 +310,7 @@ async function setup(): Promise<void> {
   const appRow = el("div", { class: "row" });
   for (const a of list(obj(apps.envelope?.data).apps)) {
     const o = obj(a);
+    if (o.installable === false && o.installed !== true) continue;
     const box = el("input", { type: "checkbox" }) as HTMLInputElement;
     if (o.installed === true) { box.checked = true; box.disabled = true; }
     appBoxes.push({ id: str(o.id), box });
@@ -330,15 +348,29 @@ async function setup(): Promise<void> {
       el("ul", {}, ...lines),
       needYou ? el("p", { class: "note" }, needYou + " step(s) need you. The plan leaves them out, and Verify stays red until you do them.") : null,
       planId ? el("p", { class: "note" }, "Plan " + planId) : null,
-      applyBtn) : result(p));
+      applyBtn, refused) : result(p));
   });
 
+  const refused = el("div", {});
   const applyBtn = button("Apply (asks for the passphrase)", async () => {
+    refused.replaceChildren();
+    // The answers can change during the wait below. A change that needs a new plan ends this; the others are read after it.
+    const plan = planId;
+    // The passphrase that the dialog asks for must exist. The person can set it in Terminal while this page is open.
+    applyBtn.setAttribute("disabled", "");
+    const now = await call("status");
+    applyBtn.removeAttribute("disabled");
+    if (at !== view || plan !== planId) return;
+    if (str(obj(now.envelope?.data).approval_passphrase) === "unset") {
+      refused.replaceChildren(el("div", { class: "result bad" }, el("div", {}, "Not applied."), noPassphrase(),
+        el("p", {}, "Then press Apply again.")));
+      return;
+    }
     const args: Obj = { preset: preset.value, filevault: filevault.value };
     if (name.value) args.name = name.value;
     if (onLaptop) args.laptop_use = laptopUse.value;
     if (updates.value) args.update_auto = updates.value;
-    const a = await tier2("setup.apply", args, planId, "Setup changes macOS settings on this Mac.");
+    const a = await tier2("setup.apply", args, plan, "Setup changes macOS settings on this Mac.");
     if (!a) return;
     out.replaceChildren(result(a));
     if (a.exit !== 0) return;
@@ -359,12 +391,12 @@ async function setup(): Promise<void> {
     el("p", {}, "The same answers as ", el("code", {}, "sudo boldos setup --answers <file>"), ". ",
       el("a", { href: "/help/start" }, "Help")),
     str(d.approval_passphrase) === "unset"
-      ? el("p", {}, "Set the approval passphrase first: ", el("code", {}, "sudo boldos approval passphrase set"))
+      ? noPassphrase()
       : null,
     el("div", { class: "row" }, el("label", {}, "Preset", preset), el("label", {}, "FileVault", filevault), el("label", {}, "Name", name),
       el("label", {}, "Install new BoldOS releases automatically?", updates),
       onLaptop ? el("label", {}, "Does this MacBook stay plugged in (a server), or travel with you?", laptopUse) : null),
-    el("h2", {}, "Apps to install after setup"), appRow,
+    appBoxes.length ? el("h2", {}, "Apps to install after setup") : null, appRow,
     el("div", { class: "row" }, planBtn), out);
 }
 
@@ -379,26 +411,38 @@ function logView(row: string, a: Answer): HTMLElement {
     d.truncated === true ? el("p", { class: "note" }, "Older lines are left out (" + str(d.count) + " shown).") : null);
 }
 
-async function services(): Promise<void> {
-  const at = view;
+// Under a table, each action has its own place: its name, then its result. A new action clears the places of the ones that ended, so
+// the end of one never hides the error of another. A redraw keeps `out`, which holds them.
+let places: { at: HTMLElement; ended: boolean }[] = [];
+function place(out: HTMLElement, text: string): (r: HTMLElement) => void {
+  for (const p of places) if (p.ended) p.at.remove();
+  places = places.filter((p) => !p.ended);
+  const mine = { at: el("div", {}, el("p", {}, text)), ended: false };
+  places.push(mine);
+  out.append(mine.at);
+  return (r) => { mine.ended = true; mine.at.append(r); };
+}
+
+async function services(out = el("div", {})): Promise<void> {
+  const at = view, draw = ++draws;
   show(el("h1", {}, "Services and logs"), el("p", {}, "Loading."));
   const ver = await call("verify");
-  if (at !== view) return;
+  if (at !== view || draw !== draws) return;
   const rows = (ver.envelope?.checks ?? []).filter((c) => c.check.startsWith("row."));
-  const out = el("div", {});
   const t = el("table", {}, el("tr", {}, el("th", {}, "Row"), el("th", {}, "Want"), el("th", {}, "Got"), el("th", {}, "")));
   for (const c of rows) {
     const row = c.check.slice(4);
     const act = (verb: string) => button(verb.slice(4), async () => {
-      out.replaceChildren(el("p", {}, verb + " " + row + "."));
+      const end = place(out, verb + " " + row + ".");
       const a = await call(verb, { row });
-      out.replaceChildren(result(a));
+      end(result(a));
       // The verdict changed: draw the table again from a fresh verify.
-      if (at === view && (a.exit === 0 || a.exit === 2)) { const keep = out.firstChild; await services(); if (keep && at === view) main().append(keep); }
+      if (at === view && (a.exit === 0 || a.exit === 2)) await services(out);
     });
     const logs = button("logs", async () => {
+      const end = place(out, "logs " + row + ".");
       const a = await call("logs", { row, limit: 200 });
-      out.replaceChildren(a.exit === 0 ? logView(row, a) : result(a));
+      end(a.exit === 0 ? logView(row, a) : result(a));
     });
     t.append(el("tr", {}, el("td", { class: "mono" }, row), el("td", {}, c.want), el("td", { class: c.ok ? "ok" : "bad" }, c.got),
       el("td", {}, act("svc.start"), " ", act("svc.stop"), " ", act("svc.restart"), " ", logs)));
@@ -408,15 +452,14 @@ async function services(): Promise<void> {
     out);
 }
 
-// `out` holds the results: a redraw after an action keeps it, so an action that is still running shows its result too.
 async function appsScreen(out = el("div", {})): Promise<void> {
-  const at = view;
+  const at = view, draw = ++draws;
   show(el("h1", {}, "Apps and models"), el("p", {}, "Loading."));
   const al = await call("app");
-  if (at !== view) return;
+  if (at !== view || draw !== draws) return;
   // The state of an app changed: draw the table again.
-  const done = async (r: Answer) => {
-    out.replaceChildren(result(r));
+  const done = async (end: (r: HTMLElement) => void, r: Answer) => {
+    end(result(r));
     if (at === view && (r.exit === 0 || r.exit === 2)) await appsScreen(out);
   };
   const t = el("table", {}, el("tr", {}, el("th", {}, "App"), el("th", {}, "Summary"), el("th", {}, "Trust"),
@@ -428,19 +471,21 @@ async function appsScreen(out = el("div", {})): Promise<void> {
     const installed = o.installed === true;
     if (id === "ollama" && installed) ollama = true;
     const run = (verb: string, label: string) => button(label, async () => {
-      out.replaceChildren(el("p", {}, label + " " + id + "."));
-      await done(await call(verb, { app: id }));
+      const end = place(out, label + " " + id + ".");
+      await done(end, await call(verb, { app: id }));
     });
     const purge = el("input", { type: "checkbox" }) as HTMLInputElement;
     const remove = button("remove", async () => {
       const args: Obj = { app: id };
       if (purge.checked) args.purge = true;
+      const end = place(out, "remove " + id + ".");
       const r = await tier2("app.remove", args, null, "Remove " + id + (purge.checked ? " and delete its data" : "") + ".");
-      if (r) await done(r);
+      if (r) await done(end, r); else end(el("p", { class: "note" }, "Not done: you closed the question."));
     });
     const acts = installed
       ? el("td", {}, run("app.start", "start"), " ", run("app.stop", "stop"), " ", remove, " ", el("label", {}, purge, "purge data"))
-      : el("td", {}, run("app.install", "install"));
+      : str(o.needs_secret) ? el("td", { class: "note" }, "needs a secret: ", el("code", {}, "boldos secret add " + str(o.needs_secret)))
+      : o.installable === false ? el("td", { class: "note" }, "not in this package") : el("td", {}, run("app.install", "install"));
     const trust = str(o.tier) === "verified" ? "verified" : "community, untested";
     t.append(el("tr", {}, el("td", {}, str(o.name) || id), el("td", {}, str(o.summary)), el("td", {}, trust),
       el("td", {}, installed ? "installed, " + (str(o.desired) || "unknown") : "not installed"), acts));
@@ -449,8 +494,8 @@ async function appsScreen(out = el("div", {})): Promise<void> {
   const pull = el("form", {}, el("label", {}, "Model", model), el("button", {}, "Pull"));
   pull.addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    out.replaceChildren(el("p", {}, "Pulling " + model.value + ". This can take a long time."));
-    out.replaceChildren(result(await call("model.pull", { model: model.value })));
+    const end = place(out, "Pulling " + model.value + ". This can take a long time.");
+    end(result(await call("model.pull", { model: model.value })));
   });
   show(el("h1", {}, "Apps and models"),
     al.exit === 0 ? t : result(al),
@@ -460,10 +505,10 @@ async function appsScreen(out = el("div", {})): Promise<void> {
 }
 
 async function approvalsScreen(out = el("div", {})): Promise<void> {
-  const at = view;
+  const at = view, draw = ++draws;
   show(el("h1", {}, "Approvals"), el("p", {}, "Loading."));
   const al = await call("approval");
-  if (at !== view) return;
+  if (at !== view || draw !== draws) return;
   // The list can be another one after a retry: draw it again.
   const done = async (r: Answer) => {
     out.replaceChildren(result(r));
@@ -670,7 +715,16 @@ function route(): void {
 
 async function start(): Promise<void> {
   document.getElementById("logout")?.addEventListener("click", async () => {
-    await post("/api/logout", {});
+    const was = session;
+    const r = await post("/api/logout", {});
+    // Over already (401), or another press ended it: the sign-in form is there.
+    if (session !== was) return;
+    // The server can still have the session, so this page keeps it too, for another try.
+    if (r.status !== 200) {
+      view++;
+      show(el("h1", {}, "Not signed out"), el("p", {}, "The dashboard did not confirm it, so your session can still be open. Press Sign out again in a moment."), button("Back", route));
+      return;
+    }
     session = null;
     signIn("Signed out.");
   });

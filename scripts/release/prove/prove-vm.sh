@@ -67,19 +67,32 @@ wait_st() { # <pattern> <seconds>: waits until the state line matches; prints ea
   done
   say "waited $2 s for: $1"; return 1
 }
-# The red lines of verify. An answer without its first line or without checks (helperd is down) is not "no red line".
+# The red lines of verify, and each service that still waits for its first start (it proves nothing yet). An answer without
+# its first line or without checks (helperd is down) is not "no red line".
 red() {
   vm 'boldos verify 2>&1; true' < /dev/null > "$D/verify.txt"
   grep -qE '^(ok|NOT OK) verify' "$D/verify.txt" && grep -qE '^ +(ok|info|RED) +' "$D/verify.txt" || return 1
-  grep RED "$D/verify.txt" | cut -c1-110 | sed 's/got=.*//' | sort > "$1"; return 0
+  grep -E 'RED|^ +wait +(services|apps)/' "$D/verify.txt" | cut -c1-110 | sed 's/got=.*//; s/^ *wait /  RED  /' | sort > "$1"; return 0
 }
-base_red() { nap 45; red "$D/red.before" || fail "verify does not answer"; say "red before: $(tr -s ' ' < "$D/red.before" | tr '\n' ';')"; }
-no_new_red() { # after a minute, so that a program that ends again shows; then a row can need a moment: up to 3 minutes
-  local i=0 n; nap 60
+gated() { grep -q 'got=waiting' "$D/verify.txt"; }   # the load gate of a busy Mac opens 10 minutes after its start at the latest
+# A row that still waits or starts would be in the list from before, and nobody would see that it never runs. One that runs has
+# 3 minutes for its start after the gate.
+base_red() { local i=0 g=0; nap 45
+  while :; do
+    red "$D/red.before" || fail "verify does not answer"
+    if gated; then g=$((g + 1)); [ $g -le 120 ] || fail "a service never started: $(tr -s ' ' < "$D/red.before" | tr '\n' ';')"
+    elif [ $g -gt 0 ] && [ $i -lt 30 ] && grep -qE '(services|apps)/.* got=starting' "$D/verify.txt"; then i=$((i + 1))
+    else break; fi
+    nap 6
+  done
+  say "red before: $(tr -s ' ' < "$D/red.before" | tr '\n' ';')"; }
+no_new_red() { # after a minute, so that a program that ends again shows; then a row can need a moment: up to 3 minutes, after the load gate
+  local i=0 g=0 n; nap 60
   while :; do
     if red "$D/red.now"; then n=$(comm -13 "$D/red.before" "$D/red.now" | tr -s ' ' | tr '\n' ';'); n=${n:+new red line: $n}; else n="verify does not answer"; fi
     [ -n "$n" ] || { say "no new red line"; return 0; }
-    i=$((i + 1)); [ $i -le 30 ] || fail "$n"; nap 6
+    if gated && [ $g -lt 120 ]; then g=$((g + 1)) i=0; else i=$((i + 1)); fi
+    [ $i -le 30 ] || fail "$n"; nap 6
   done
 }
 modes() { vmt "sh lab/on.sh $1" > "$D/modes.log" 2>&1; vm 'boldos prefs --json' < /dev/null | grep -q '"id":"update.auto","value":"apply"' || fail "the automatic modes are not on (modes.log)"; }
@@ -87,20 +100,21 @@ offer() {
   for f in "BoldOS-$1.pkg" feed.json.sig feed.json; do W=120 vm "cat > lab/www/$f.tmp && mv lab/www/$f.tmp lab/www/$f" < "$FEEDS/$1/$f" || fail "cannot copy $f"; done
   say "the feed offers $1"
 }
-watch_mes() { W=3300 vm 'python3 lab/outage.py 3200' < /dev/null > "$D/outage.$1" 2>&1 & }
+watch_mes() { W=4700 vm 'python3 lab/outage.py 4600' < /dev/null > "$D/outage.$1" 2>&1 & }
 watched() { # the hub may be away for a switch (2 to 4 s) and for a Mes upgrade (16 s), not for a minute
   vm 'pkill -f lab/outage.py' < /dev/null; sed 's/^/   /' "$D/outage.$1"
   [ -s "$D/outage.$1" ] || fail "nobody watched Mes"
   awk '/HUB WAS AWAY/ && $(NF-1) > 60 { bad = 1 } / hub=up/ { up = 1 } { last = $0 } END { exit bad || (up && last ~ /hub=DOWN/) }' "$D/outage.$1" || fail "Mes's hub was away for more than 60 s, or did not come back"
 }
+# From 0.4.3 a release takes no update by itself in the first 11 minutes after the start: the limits below have room for that.
 takes() { # <version> [seconds]: by itself, committed, nothing new red, and the hub answers
   say "== $1 by itself"; watch_mes "$1"; offer "$1"
-  wait_st "^current $1 committed releases/$1 .*$MES" "${2:-1500}" || fail "$1 did not commit"
+  wait_st "^current $1 committed releases/$1 .*$MES" "${2:-2200}" || fail "$1 did not commit"
   no_new_red; watched "$1"
 }
 goes_bad() { # <version> <version it returns to>
   say "== $1 is made bad"; watch_mes "$1"; offer "$1"
-  wait_st "^soaking .* releases/$1 " 600 || fail "$1 did not soak"
+  wait_st "^soaking .* releases/$1 " 1300 || fail "$1 did not soak"
   nap 20
   vm "sudo -A sh -c 'f=/Library/BoldOS/releases/$1/bin/bold-web; printf \"#!/bin/sh\\nexit 1\\n\" > \$f.x; chmod 755 \$f.x; mv \$f.x \$f; pkill -x bold-web'; true" < /dev/null
   say "FAULT: the new dashboard program ends at each start"
@@ -116,7 +130,7 @@ reboot() {
 }
 power_cut() { say "POWER CUT"; kill_vm; boot; say "hands off"; }
 flipped() { # the moment `current` names V
-  W=700 vm "i=0; until [ \"\$(readlink /Library/BoldOS/current)\" = releases/$V ]; do i=\$((i+1)); [ \$i -gt 12000 ] && exit 1; sleep 0.05; done; sleep 0.5; echo flipped" < /dev/null | grep -q flipped
+  W=1400 vm "i=0; until [ \"\$(readlink /Library/BoldOS/current)\" = releases/$V ]; do i=\$((i+1)); [ \$i -gt 26000 ] && exit 1; sleep 0.05; done; sleep 0.5; echo flipped" < /dev/null | grep -q flipped
 }
 # A Mes upgrade is open for its own soak of 2 minutes. A Mac that stops before the end goes back to the old Mes at its next start.
 mes_closed() {
@@ -150,8 +164,8 @@ case $STEP in
   cut-switch) start pv-base; base_red; offer "$V"; flipped || fail "the moment was missed"; power_cut
     wait_st "^(current $V committed releases/$V|(rolled-back|staged|available) $PUBLIC rolled-back releases/$PUBLIC) .*$MES" 1800 || fail "not whole after the cut"
     # V is not marked bad here, and its package can still be staged: the Mac may take V first and then LATER1, so two soaks.
-    no_new_red; takes "$LATER1" 3000; shut ;;
-  cut-soak) start pv-base; base_red; offer "$V"; wait_st "^soaking .* releases/$V " 600 || fail "$V did not soak"; nap 40; power_cut
+    no_new_red; takes "$LATER1" 3700; shut ;;
+  cut-soak) start pv-base; base_red; offer "$V"; wait_st "^soaking .* releases/$V " 1300 || fail "$V did not soak"; nap 40; power_cut
     wait_st "^current $V committed releases/$V .*$MES" 1800 || fail "$V did not commit after the cut"; no_new_red; shut ;;
   cut-mes-stop) cut_mes stopping; shut ;;
   cut-mes-start) cut_mes starting; shut ;;

@@ -3,7 +3,7 @@
 # root.json and reloads the root supervisor after the commit. The controller turns charging back ON when it stops (SIGTERM
 # from the supervisor).
 name = "battery"
-summary = "Hold a plugged-in MacBook near a charge limit (80% by default) so a laptop that runs as a server does not sit at 100%: a row of the root supervisor tree turns charging on and off through bold-power. It never changes sleep, assertions or pmset. `boldos prefs set battery.limit off` stops it."
+summary = "Try to hold a plugged-in MacBook near a charge limit (80% by default; no run on a real MacBook has shown it yet) so a laptop that runs as a server does not sit at 100%: a row of the root supervisor tree turns charging on and off through bold-power. It never changes sleep, assertions or pmset. `boldos prefs set battery.limit off` stops it."
 presets = ["server", "shared", "personal"]
 profiles = ["appliance"]          # the install profiles that offer it: its row is in the root supervisor tree, which only the appliance has (docs/parts/profiles.md)
 platforms = ["macos"]

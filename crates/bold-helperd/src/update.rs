@@ -26,7 +26,8 @@ use crate::host::RealHost;
 use crate::switch::{self, End, Host, Mode, Open, Phase, Refusal};
 use crate::update_status::{
     back_failure, blocked, check_due, check_every, end_cut_download, host_managed, host_why, label,
-    last_ended, read_status, record, record_eval, staged_version, summary, Eval, UpdateState,
+    last_ended, read_status, record, record_eval, record_timer, staged_version, summary, timer_due,
+    Eval, UpdateState,
 };
 use crate::{exec, store, Config, Ctx};
 use bold_proto::event::Sev;
@@ -194,17 +195,17 @@ fn answer(action: &str, ok: bool, data: Value) -> Envelope {
     e
 }
 
-/// `evaluate`, and its answer in the status file.
-fn check_feed(ctx: &Ctx) -> Eval {
+/// `evaluate`, and its answer in the status file. False when a switch ended meanwhile and the answer was dropped.
+fn check_feed(ctx: &Ctx) -> (Eval, bool) {
     let ended = last_ended(&ctx.cfg);
     let ev = evaluate(&ctx.cfg);
-    record_eval(ctx, &ev, ended);
-    ev
+    let kept = record_eval(ctx, &ev, ended);
+    (ev, kept)
 }
 
 /// `update` (Tier 0).
 pub fn check(ctx: &Ctx) -> (ExitCode, Envelope) {
-    let ev = check_feed(ctx);
+    let (ev, _) = check_feed(ctx);
     let mut e = answer("update", true, summary(&ctx.cfg));
     e.next = match ev.state {
         UpdateState::Available | UpdateState::Staged => vec!["boldos update apply".to_string()],
@@ -313,7 +314,7 @@ pub fn apply(ctx: &Ctx, host: &dyn Host, txn: &str) -> (ExitCode, Envelope) {
             return refused(act, &r);
         }
         None => {
-            let ev = check_feed(ctx);
+            let (ev, _) = check_feed(ctx);
             let release = match (ev.state, ev.release) {
                 (UpdateState::Available | UpdateState::Staged, Some(r)) => r,
                 (UpdateState::Current, _) => {
@@ -967,6 +968,24 @@ pub type SelfCall = fn(&Ctx, &str, Value) -> Response;
 
 // ── at start: resume and the timer ──────────────────────────────────────────────────────────────
 
+/// Is the periodic check due? Not while the automatic apply waits after the Mac's start: a check then would be used up with
+/// nothing applied, and a Mac that starts each morning would never update. A check by the dashboard or a person applies
+/// nothing, so it does not put off the timer's own.
+pub fn check_now(cfg: &Config, every: Duration) -> bool {
+    !host_managed(cfg)
+        && (timer_due(cfg, every) || check_due(cfg, every))
+        && !crate::auto::waits_after_start(cfg)
+}
+
+/// The timer's check. Its time is written before the automatic apply, which can restart helperd.
+pub fn timer_check(ctx: &Ctx, every: Duration) -> Eval {
+    let (ev, kept) = check_feed(ctx);
+    if kept {
+        record_timer(ctx, every);
+    }
+    ev
+}
+
 /// Called once by `Server::start`, before it accepts a connection: an open switch takes the lock first and
 /// goes on in a thread; the daily check runs in another. Returns the thread of the start reconcile, whose end frees
 /// the change lock (None: a switch is open, and its own thread does it at the switch's end). See `Server::reconciled`.
@@ -1054,8 +1073,8 @@ pub fn start(ctx: &Arc<Ctx>, run: SelfCall) -> Option<std::thread::JoinHandle<()
         let ctx = ctx.clone();
         std::thread::spawn(move || loop {
             let every = check_every(&ctx.cfg).unwrap_or(daily);
-            if !host_managed(&ctx.cfg) && check_due(&ctx.cfg, every) {
-                let ev = check_feed(&ctx);
+            if check_now(&ctx.cfg, every) {
+                let ev = timer_check(&ctx, every);
                 // Each installed app's channel (`channel.rs`; only a release whose catalogue has one), when no
                 // switch is open: its offer is what the automatic upgrade then sees.
                 if switch::open_switch(&ctx.cfg).is_none() {

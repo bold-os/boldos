@@ -33,8 +33,10 @@ use crate::diskbase::{
     Seen, Size, IDLE_HOURS, TOOL_LIMIT,
 };
 use crate::exec;
+use crate::fastwalk;
 use crate::markfile::Mark;
 use crate::policy::Proof;
+use crate::sweep;
 use crate::Ctx;
 use bold_proto::json::{self, arr, b, obj, s, Value};
 use bold_proto::time::{fmt_ts, now_ms, now_s};
@@ -160,6 +162,9 @@ const TEMP_BUDGET: Duration = Duration::from_secs(4 * 60);
 const VM_BUDGET: Duration = Duration::from_secs(90);
 /// The part of `BUDGET` the search for places and the git checks of the worktrees may take, so the sizes get the rest.
 const SCAN_BUDGET: Duration = Duration::from_secs(4 * 60);
+/// The part of `BUDGET` the deep sweep may take, and the time of a whole report that has one (the client waits 30 minutes).
+const SWEEP_BUDGET: Duration = Duration::from_secs(5 * 60);
+const DEEP_REPORT: Duration = Duration::from_secs(22 * 60);
 /// The folders under home that are searched for build output and git repositories, and how deep.
 pub const CODE_ROOTS: &[&str] = &[
     "git",
@@ -752,6 +757,76 @@ fn late(until: Option<Instant>) -> bool {
     until.is_some_and(|t| Instant::now() > t)
 }
 
+/// The build output that the folder `path` (named `name`) is, as a place, or None: a leftover of a delete, a cargo target
+/// dir by proof, a `node_modules/` beside a `package.json`.
+fn build_place(path: &Path, name: &str) -> Option<Place> {
+    let dir = path.parent()?;
+    let project = name_of(dir);
+    let made = |kind: &str, act: Act, note: &str| {
+        let id = place_id(kind, &project, path);
+        place(id, "build-output", path.to_path_buf(), act, note)
+    };
+    if crate::cargo_target::is_reap_leftover(name) {
+        let note = "a cargo target dir BoldOS renamed aside and did not finish removing";
+        return Some(made("reap", Act::RemoveDir, note));
+    }
+    if let Some(proof) = crate::cargo_target::proof(path) {
+        let mut p = made("target", Act::Cargo, "a cargo target dir");
+        p.extra.push(("proof", proof.to_string()));
+        return Some(p);
+    }
+    (name == "node_modules" && dir.join("package.json").is_file())
+        .then(|| made("node-modules", Act::RemoveDir, ""))
+}
+
+/// The extra fact of a place that only the deep sweep finds.
+const FOUND_BY: (&str, &str) = ("found_by", "sweep");
+
+fn swept(p: &Place) -> bool {
+    p.extra.iter().any(|(k, v)| (*k, v.as_str()) == FOUND_BY)
+}
+
+/// Add the build output outside the code roots to `sc`: in the folders an earlier sweep kept, and when `w` asks for it, by
+/// a sweep of the whole home folder. The answer is what the sweep did, for the report.
+fn sweep_places(home: &Path, fence: &Fence, w: &Work, sc: &mut Scan) -> Value {
+    let mut have: HashSet<PathBuf> = sc.places.iter().map(|p| p.path.clone()).collect();
+    let places = &mut sc.places;
+    let mut take = |found: Vec<(PathBuf, Place)>| {
+        for (path, mut p) in found {
+            if have.insert(path) {
+                p.extra.push((FOUND_BY.0, FOUND_BY.1.to_string()));
+                places.push(p);
+            }
+        }
+    };
+    let mut v = sweep::Ask::default();
+    let mut cut = None;
+    let mut entered = 0;
+    if w.sweep.deep {
+        let until = Instant::now() + w.part(SWEEP_BUDGET);
+        let closed = crate::homedirs::closed(home);
+        let r = sweep::walk(home, fence, &closed, Some(until), &build_place);
+        take(r.found);
+        v.deep = true;
+        v.dirs = r.dirs.into_iter().collect();
+        (cut, entered) = (r.cut, r.entered);
+    }
+    // After a whole sweep there is nothing left to list; after one that was cut, there can be.
+    if !w.sweep.deep || cut.is_some() {
+        take(sweep::listed(home, fence, &w.sweep.dirs, &build_place));
+    }
+    let mut v = v.to_json();
+    if w.sweep.deep {
+        v.set("folders_entered", json::n(entered as f64));
+    }
+    if let Some(why) = cut {
+        v.set("cut", s(&why));
+        sc.skipped
+            .push(format!("{why}: some build output may be missing"));
+    }
+    v
+}
+
 /// Build output and git repositories under the code roots. A cargo target dir counts by proof
 /// (`cargo_target::proof`), whatever its name (`target`, `.state-target`, a `CARGO_TARGET_DIR`); a `node_modules/`
 /// only beside a `package.json`. Neither is entered, nor is a folder with another tool's cache tag (it is a
@@ -798,33 +873,19 @@ fn discover(
             if dir.join(".git").is_dir() {
                 repos.push(dir.clone());
             }
-            let Ok(rd) = fs::read_dir(&dir) else {
+            let Ok(rd) = fastwalk::list(&dir) else {
                 continue;
             };
-            for e in rd.flatten() {
-                let Ok(m) = e.metadata() else { continue };
-                if !m.is_dir() || m.dev() != dev {
+            for (name, m) in rd.flatten() {
+                if !m.dir || m.dev != dev {
                     continue;
                 }
-                let path = e.path();
+                let path = dir.join(&name);
                 let name = name_of(&path);
                 if name == ".git" || fence.fenced_name(&path) {
                     continue;
                 }
-                let project = name_of(&dir);
-                if crate::cargo_target::is_reap_leftover(&name) {
-                    let id = place_id("reap", &project, &path);
-                    places.push(place(
-                        id,
-                        "build-output",
-                        path,
-                        Act::RemoveDir,
-                        "a cargo target dir BoldOS renamed aside and did not finish removing",
-                    ));
-                } else if let Some(proof) = crate::cargo_target::proof(&path) {
-                    let id = place_id("target", &project, &path);
-                    let mut p = place(id, "build-output", path, Act::Cargo, "a cargo target dir");
-                    p.extra.push(("proof", proof.to_string()));
+                if let Some(p) = build_place(&path, &name) {
                     places.push(p);
                 } else if crate::cargo_target::tag(&path) == crate::cargo_target::Tag::Other {
                     let id = place_id("tagged", &name, &path);
@@ -837,9 +898,6 @@ fn discover(
                     ));
                 } else if name.starts_with('.') {
                     continue;
-                } else if name == "node_modules" && dir.join("package.json").is_file() {
-                    let id = place_id("node-modules", &project, &path);
-                    places.push(place(id, "build-output", path, Act::RemoveDir, ""));
                 } else if depth < CODE_DEPTH && name != "node_modules" {
                     stack.push((path, depth + 1));
                 }
@@ -929,14 +987,13 @@ fn worktrees(home: &Path, repos: &[PathBuf], scan: &mut Scan, until: Option<Inst
         return;
     };
     let mut done: HashSet<PathBuf> = HashSet::new();
-    let stop = |scan: &mut Scan| {
-        scan.cut = true;
-        scan.skipped
-            .push("the git checks ran out of time: some worktrees are not listed".to_string());
-    };
+    let mut list_cut = false;
+    // The place, and whether git says it is locked.
+    let mut check: Vec<(Place, bool)> = Vec::new();
     for repo in repos {
         if late(until) {
-            return stop(scan);
+            list_cut = true;
+            break;
         }
         let Some(list) = git(&gitx, home, repo, &["worktree", "list", "--porcelain"]) else {
             continue;
@@ -954,9 +1011,6 @@ fn worktrees(home: &Path, repos: &[PathBuf], scan: &mut Scan, until: Option<Inst
                 }
             }
             let Some(wt) = path else { continue };
-            if late(until) {
-                return stop(scan);
-            }
             if !done.insert(wt.clone()) {
                 continue;
             }
@@ -968,46 +1022,61 @@ fn worktrees(home: &Path, repos: &[PathBuf], scan: &mut Scan, until: Option<Inst
                 continue;
             }
             let id = place_id("worktree", &name_of(&wt), &wt);
-            let mut p = place(id, "worktree-unpushed", wt.clone(), Act::ReportOnly, "");
+            let mut p = place(id, "worktree-unpushed", wt, Act::ReportOnly, "");
             if prunable {
                 p.class = "worktree-stale";
                 p.note = "its folder is gone: git worktree prune drops the record".to_string();
+                scan.places.push(p);
             } else {
-                let (ahead, dirty) = classify_worktree(&gitx, home, &wt);
-                p.extra = vec![
-                    ("unpushed", tri(ahead.map(|n| n > 0)).to_string()),
-                    ("uncommitted", tri(dirty.map(|n| n > 0)).to_string()),
-                ];
-                let mut why = Vec::new();
-                match ahead {
-                    Some(0) => {}
-                    Some(n) => why.push(format!("{n} commit(s) on no remote")),
-                    None => why.push("git could not tell what is pushed".to_string()),
-                }
-                match dirty {
-                    Some(0) => {}
-                    Some(n) => why.push(format!("{n} uncommitted change(s)")),
-                    None => why.push("git could not read its status".to_string()),
-                }
-                if why.is_empty() {
-                    // Stale or active is decided by the newest mtime inside, in `classify_idle`.
-                    p.class = if locked {
-                        "worktree-active"
-                    } else {
-                        "worktree-stale"
-                    };
-                    p.note = if locked {
-                        "locked"
-                    } else {
-                        "all pushed, clean"
-                    }
-                    .to_string();
-                } else {
-                    p.note = why.join(", ");
-                }
+                check.push((p, locked));
             }
-            scan.places.push(p);
         }
+    }
+    // Two git runs each, and hundreds of worktrees on some Macs: several at a time.
+    let all = check.len();
+    let parts = fastwalk::each(check, |ok: &mut Vec<Place>, (mut p, locked), _| {
+        if !late(until) {
+            judge_worktree(&gitx, home, &mut p, locked);
+            ok.push(p);
+        }
+    });
+    let mut places: Vec<Place> = parts.into_iter().flatten().collect();
+    if list_cut || places.len() < all {
+        scan.cut = true;
+        scan.skipped
+            .push("the git checks ran out of time: some worktrees are not listed".to_string());
+    }
+    places.sort_by(|a, b| a.path.cmp(&b.path));
+    scan.places.append(&mut places);
+}
+
+/// Set the class, the facts and the note of the worktree `p` from what git says about it.
+fn judge_worktree(gitx: &Path, home: &Path, p: &mut Place, locked: bool) {
+    let (ahead, dirty) = classify_worktree(gitx, home, &p.path);
+    p.extra = vec![
+        ("unpushed", tri(ahead.map(|n| n > 0)).to_string()),
+        ("uncommitted", tri(dirty.map(|n| n > 0)).to_string()),
+    ];
+    let mut why = Vec::new();
+    match ahead {
+        Some(0) => {}
+        Some(n) => why.push(format!("{n} commit(s) on no remote")),
+        None => why.push("git could not tell what is pushed".to_string()),
+    }
+    match dirty {
+        Some(0) => {}
+        Some(n) => why.push(format!("{n} uncommitted change(s)")),
+        None => why.push("git could not read its status".to_string()),
+    }
+    if !why.is_empty() {
+        p.note = why.join(", ");
+    } else if locked {
+        p.class = "worktree-active";
+        p.note = "locked".to_string();
+    } else {
+        // Stale or active is decided by the newest mtime inside, in `classify_idle`.
+        p.class = "worktree-stale";
+        p.note = "all pushed, clean".to_string();
     }
 }
 
@@ -1184,8 +1253,13 @@ fn size_place_seen(p: &Place, home: &Path, deadline: Option<Instant>, met: &mut 
         z.last_used = derived_last_used(&p.path);
         return z;
     }
+    let gits = met.gits.len();
     let mut z = size_seen(&p.path, deadline, met);
     if p.act == Act::Cargo {
+        let mine = met.gits.get(gits..).unwrap_or_default();
+        z.git = !mine
+            .iter()
+            .all(|g| crate::cargo_target::made_by_a_build(&p.path, g));
         z.last_used = crate::cargo_target::last_used(&p.path, home);
     }
     z
@@ -1340,6 +1414,8 @@ pub struct Work {
     /// Where the temp folders of a `Report` are (`tempfam::roots`) and how it reads the volume (`unaccounted::volume`):
     /// `/` on a Mac, a folder of fakes in test mode, empty for none (the default).
     pub temp_root: PathBuf,
+    /// Where build output is outside the code roots, and whether to look for it. `run_worker_as` fills the folders.
+    pub sweep: sweep::Ask,
     /// The time a `Report` may take, in seconds (0: `BUDGET`). The daily report runs throttled and gets more.
     pub budget_s: u64,
 }
@@ -1360,6 +1436,7 @@ impl Work {
             never: Vec::new(),
             marks: Vec::new(),
             temp_root: PathBuf::new(),
+            sweep: sweep::Ask::default(),
             budget_s: 0,
         }
     }
@@ -1370,6 +1447,14 @@ impl Work {
             Op::Auto => false,
             Op::Plan | Op::Delete => self.class.is_empty() || self.class.starts_with("worktree-"),
             Op::Report | Op::Resolve => true,
+        }
+    }
+
+    /// Does the scan look for build output outside the code roots? Not for a plan or a delete of another class.
+    fn reads_build_output(&self) -> bool {
+        match self.op {
+            Op::Plan | Op::Delete => self.class.is_empty() || self.class == "build-output",
+            Op::Report | Op::Resolve | Op::Auto => true,
         }
     }
 
@@ -1410,18 +1495,19 @@ impl Work {
             self.never.join(":"),
             self.temp_root.to_string_lossy().into_owned(),
             self.budget_s.to_string(),
+            json::to_string(&self.sweep.to_json()),
             json::to_string(&arr(self.marks.iter().map(Mark::to_json).collect())),
         ]
     }
 
     /// The worker's own argv after `--disk-worker`.
     pub fn from_argv(a: &[String]) -> Result<Work, String> {
-        let [op, home, class, place, places, xcrun, tool_root, step, idle_hours, max_kb, never, temp_root, budget_s, marks] =
+        let [op, home, class, place, places, xcrun, tool_root, step, idle_hours, max_kb, never, temp_root, budget_s, sweep, marks] =
             a
         else {
             return Err(
                 "--disk-worker <op> <home> <class> <place> <places> <xcrun> <tool-root> <step> \
-                        <idle-hours> <max-kb> <never> <temp-root> <budget-s> <marks>"
+                        <idle-hours> <max-kb> <never> <temp-root> <budget-s> <sweep> <marks>"
                     .to_string(),
             );
         };
@@ -1430,6 +1516,10 @@ impl Work {
             .ok()
             .and_then(|v| v.as_arr()?.iter().map(Mark::from_json).collect())
             .ok_or("bad marks")?;
+        let sweep = json::parse(sweep)
+            .ok()
+            .and_then(|v| sweep::Ask::from_json(&v))
+            .ok_or("bad sweep")?;
         let num = |v: &str, what: &str| v.parse::<u64>().map_err(|_| format!("bad {what}"));
         let op = match op.as_str() {
             "report" => Op::Report,
@@ -1461,6 +1551,7 @@ impl Work {
             never: crate::prefs::paths_of(never),
             marks,
             temp_root: PathBuf::from(temp_root),
+            sweep,
             budget_s: num(budget_s, "budget")?,
         })
     }
@@ -1522,13 +1613,22 @@ fn work_with(w: &Work, in_use_now: InUse) -> Value {
     let fence = Fence::new(&home, &w.never).marked(&w.marks);
     let until = (w.op == Op::Report).then(|| start + w.part(SCAN_BUDGET));
     let mut sc = scan_with(&home, w.reads_worktrees(), &w.tool_root, &fence, until);
+    let swept = w
+        .reads_build_output()
+        .then(|| sweep_places(&home, &fence, w, &mut sc));
     let derived = |id: &String| id.starts_with("derived-");
     if w.op == Op::Auto || derived(&w.place) || w.places.iter().any(derived) {
         derived_projects(&home, &mut sc.places);
         sc.keep_inside(&fence);
     }
     match w.op {
-        Op::Report => report_json(sc, &home, now, &fence, w, start),
+        Op::Report => {
+            let mut v = report_json(sc, &home, now, &fence, w, start);
+            if let Some(x) = swept {
+                v.set("sweep", x);
+            }
+            v
+        }
         Op::Plan => plan(sc.places, w, &home, now, &fence, &|p| {
             size_place(p, &home, None)
         }),
@@ -1666,6 +1766,9 @@ fn auto_list(sc: &Scan, home: &Path, size: &[String]) -> Value {
                 ("path", s(&p.path.to_string_lossy())),
                 ("last_used", json::n(last as f64)),
             ]);
+            if swept(p) {
+                v.set(FOUND_BY.0, s(FOUND_BY.1));
+            }
             if let Some(c) = crate::cargo_target::created(&p.path) {
                 v.set("created", json::n(c as f64));
             }
@@ -1870,6 +1973,15 @@ fn report_json(sc: Scan, home: &Path, now: u64, fence: &Fence, w: &Work, start: 
             ]);
             if cut {
                 v.set("partial", b(true));
+            }
+            // What the search of the code folders alone would not show, so the growth does not call it new.
+            let by_sweep: u64 = mine
+                .iter()
+                .filter(|(p, _, _)| swept(p) && !inside(p))
+                .map(|(_, z, _)| z.kb)
+                .sum();
+            if by_sweep > 0 {
+                v.set("kb_found_by_sweep", json::n(by_sweep as f64));
             }
             if rest != kb {
                 v.set("kb_without_vm_images", json::n(rest as f64));
@@ -2253,6 +2365,7 @@ fn run_worker_with(
     };
     let mut w = w.clone();
     w.xcrun = ctx.cfg.xcrun.clone();
+    w.sweep.dirs = sweep::kept(ctx).map(|k| k.dirs).unwrap_or_default();
     w.never = crate::prefs::never_touch(&ctx.cfg.state)
         .map_err(|e| format!("no disk work without the never-touch list: {e}"))?;
     // Naming a place is the person's own call: it takes the place, marked or not.
@@ -2351,13 +2464,19 @@ impl Drop for Asked<'_> {
 /// Run the report `w` as the owner, add its point to the history and keep its facts. The answer has `growth`.
 pub(crate) fn measure(
     ctx: &Ctx,
-    w: Work,
+    mut w: Work,
     background: bool,
     stop: Option<&'static AtomicBool>,
 ) -> Result<Value, String> {
     // The list the worker is about to use, as a key: figures from another list do not compare, and are not shown.
     let never = never_key(ctx);
+    let before = sweep::kept(ctx);
+    w.sweep.deep = sweep::due(before.as_ref(), &never, now_ms());
+    if w.sweep.deep && w.budget_s == 0 {
+        w.budget_s = DEEP_REPORT.as_secs();
+    }
     let mut v = run_worker_with(ctx, &w, background, stop)?;
+    sweep::keep(ctx, &mut v, &never, before);
     let growth = crate::growth::update(ctx, &v, &never);
     v.set("growth", growth);
     keep_facts(ctx, &v, &never);
@@ -3119,6 +3238,10 @@ mod tests {
         for step in steps.into_iter().chain([None]) {
             let mut w = Work::new(Op::Delete, PathBuf::from("/Users/x"));
             w.step = step;
+            w.sweep = sweep::Ask {
+                deep: true,
+                dirs: vec![PathBuf::from("/Users/x/rs a:b,c")],
+            };
             w.marks = vec![Mark {
                 place: "target-a".into(),
                 path: "/Users/x/git/a b/target".into(),
@@ -3133,6 +3256,7 @@ mod tests {
             let mut argv = w.argv().split_off(1);
             let back = Work::from_argv(&argv).unwrap();
             assert_eq!((back.step, back.marks), (step, w.marks));
+            assert_eq!(back.sweep, w.sweep);
             let mut cut = argv.clone();
             *cut.last_mut().unwrap() = "[{}]".to_string();
             assert_eq!(Work::from_argv(&cut).unwrap_err(), "bad marks");

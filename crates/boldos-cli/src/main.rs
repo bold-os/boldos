@@ -1065,6 +1065,8 @@ fn print_text_raw(v: &Verb, r: &Response, out: &mut dyn Write) {
             "RED "
         } else if c.want == "info" {
             "info"
+        } else if c.got == "waiting" {
+            "wait"
         } else {
             "ok  "
         };

@@ -1,7 +1,7 @@
 # Battery (`boldos battery`)
 
-A MacBook that is always plugged in and runs as a server should rest near 80%, not at 100%. BoldOS holds the charge at a
-limit. It does this on a laptop only, and only when the owner says the MacBook stays plugged in:
+A MacBook that is always plugged in and runs as a server should rest near 80%, not at 100%. BoldOS tries to hold the charge
+at a limit. No run on a real MacBook has shown that it works yet (see "Limits and not verified"). It does this on a laptop only, and only when the owner says the MacBook stays plugged in:
 `boldos prefs set laptop.use stationary` (or the setup question, "Does this MacBook stay plugged in (a server), or travel
 with you?"). A MacBook with `laptop.use` `auto` (the default) is portable, so nothing holds its charge and the
 battery module does not apply. A desktop ignores it. The default limit is 80%.

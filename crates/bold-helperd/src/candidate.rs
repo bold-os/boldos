@@ -19,6 +19,8 @@ pub struct Candidate {
     pub created: Option<u64>,
     pub orphan: Option<String>,
     pub incremental: bool,
+    /// Only the deep sweep found it, outside the code folders (`sweep.rs`).
+    pub swept: bool,
     /// The owning git worktree: `linked`, `main` or none.
     pub worktree: Option<String>,
     /// Commits on no remote and uncommitted changes in it; None: git could not tell.
@@ -46,6 +48,7 @@ impl Candidate {
             created: n("created"),
             orphan: v.str_of("orphan"),
             incremental: v.field("incremental").and_then(Value::as_bool) == Some(true),
+            swept: v.str_of("found_by").is_some(),
             worktree: v.str_of("worktree"),
             unpushed: n("unpushed"),
             dirty: n("dirty"),

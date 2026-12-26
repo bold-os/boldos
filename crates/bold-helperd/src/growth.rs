@@ -25,7 +25,8 @@ const ROW_CAP: usize = 20;
 /// The windows: name, the age wanted, the youngest and the oldest point that will do (hours).
 const WINDOWS: [(&str, i64, i64, i64); 2] = [("day", 24, 18, 48), ("week", 168, 120, 216)];
 
-/// One total: `kind` is `class`, `temp`, `vm-images` or `home`.
+/// One total: `kind` is `class`, `swept` (the part of a class that only the deep sweep found), `temp`, `vm-images` or
+/// `home`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub kind: String,
@@ -129,7 +130,11 @@ impl Point {
             // The temp class is its families. A clone adds its whole size to a walk, so the images are left out.
             if id.as_deref() != Some(crate::tempfam::CLASS) {
                 let kb = c.num_of("kb_without_vm_images").or(c.num_of("kb"));
-                add("class", id, kb, flag(c, "partial"));
+                // Its own row: a first sweep finds old folders, and that is no growth.
+                let swept = c.num_of("kb_found_by_sweep");
+                let rest = kb.map(|k| (k - swept.unwrap_or(0.0)).max(0.0));
+                add("swept", id.clone(), swept, flag(c, "partial"));
+                add("class", id, rest, flag(c, "partial"));
             }
         }
         let temp = report.field("temp");
@@ -259,6 +264,7 @@ pub fn diff(old: &Point, new: &Point, min: u64) -> (Vec<Grown>, Vec<Row>) {
         let missed = was.is_none()
             && match r.kind.as_str() {
                 "temp" => old.temp_cut,
+                "swept" => true,
                 "home" => {
                     old.home_floor_kb.is_none()
                         || old.rows.iter().any(|o| above(o) && o.partial && o.kb == 0)

@@ -370,8 +370,8 @@ Install:
 - A pkg over a broken install does not repair it. It is an update: it stages the release, and `update apply` fails
   when the supervisor is down. Repair is uninstall, then install.
 - The namespace move from `com.boldos` is built and tested in the fake root. It is not run on a Mac.
-- A double-click install in Installer.app with Gatekeeper on, and the Welcome and Conclusion panes, are not checked
-  on the signed pkg.
+- A double-click install in Installer.app ran on the signed 0.4.2 pkg, downloaded with Safari, with Gatekeeper on: one macOS
+  27.3 VM and one macOS 26.6 VM, 2026-12-26. Not on a real Mac.
 - **The account ids** are tested in the fake root only. Not verified on a real Mac: that macOS never gives out an id
   from 900 to 999 itself, and which id System Settings gives the next person account once BoldOS holds ids in the 900s.
   Also not verified on a real Mac: the text a real `dscl . -read` prints for a missing record (the scripts read

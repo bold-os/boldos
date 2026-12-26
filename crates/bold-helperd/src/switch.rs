@@ -91,6 +91,8 @@ pub trait Host {
     fn online(&self) -> bool {
         true
     }
+    /// Can the load gate of the start of the Mac still hold a service back? Asked only after a red health check.
+    fn just_started(&self) -> bool;
 }
 
 /// What `Host::restart_row` did. A skipped row (a person stopped it) has no new process, so the forward switch must
@@ -1503,13 +1505,21 @@ pub fn problems(cfg: &Config, o: &Open, seen: &Seen, first: bool) -> Vec<String>
             && !timer_gave_up(&timers, l)
             && !down_before(o, l)
     }) {
+        let held = if l.got == "waiting" && l.detail.starts_with("load gate:") {
+            HELD_BY_GATE
+        } else {
+            ""
+        };
         p.push(format!(
-            "verify {}.{}: want {} got {}",
+            "verify {}.{}: want {} got {}{held}",
             l.module, l.check, l.want, l.got
         ));
     }
     p
 }
+
+/// After a problem's `got waiting`: the load gate holds the row. Other reasons to wait are not an excuse (`fault_outside`).
+const HELD_BY_GATE: &str = " (load gate)";
 
 /// A line the update owns: a row (`apps`), a canary, the exposure audit, the update's own lines (launchers, plists,
 /// the switch state) and the survival lines. Health always counts these, red before or not.
@@ -1558,8 +1568,8 @@ pub fn already_red_lines(cfg: &Config, o: &Open, seen: &Seen) -> Vec<String> {
         .collect()
 }
 
-/// Health failed for a reason outside the release: only app rows are red, or only verify lines are red while the
-/// feed's server does not answer. The switch still goes back, but the version is not marked bad: `retry_at` tries it
+/// Health failed for a reason outside the release: only app rows are red, or root rows that only wait for their first
+/// start (the load gate of a busy Mac), or only verify lines are red while the feed's server does not answer. The switch still goes back, but the version is not marked bad: `retry_at` tries it
 /// again. A program of the release that does not run, a supervisor that does not answer or does not know a row, or a red
 /// module line with the network up, is the release's.
 fn fault_outside(host: &dyn Host, p: &[String]) -> Option<&'static str> {
@@ -1577,8 +1587,12 @@ fn fault_outside(host: &dyn Host, p: &[String]) -> Option<&'static str> {
         .iter()
         .any(|p| x.starts_with(p))
     };
+    let gated =
+        |x: &String| x.starts_with("verify services.root.row.") && x.ends_with(HELD_BY_GATE);
     if p.iter().all(app) {
         Some("app")
+    } else if p.iter().all(|x| app(x) || gated(x)) && host.just_started() {
+        Some("load_gate")
     } else if p.iter().all(|x| x.starts_with("verify ")) && !host.online() {
         Some("no_network")
     } else {

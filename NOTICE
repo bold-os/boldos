@@ -15,7 +15,7 @@ Third-party components, each under its own license:
 - t3nokvm (Omar Ibrahim), commit 589bda3, MIT license: a prompt finder (Swift), the window-owner list and an RFB
   client, kept as reference in vendor/t3nokvm/ and not built. License text: vendor/t3nokvm/LICENSE. What was taken and
   why: vendor/t3nokvm/VENDOR.md.
-- Rust crates in vendor/boldos-crates/crates/ (rustix and its dependencies), each under the
+- Rust crates in vendor/boldos-crates/crates/ (rustix, nix, dua-core and their dependencies), each under the
   license stated in its own Cargo.toml (Apache-2.0, Apache-2.0 WITH LLVM-exception, or MIT, as
   enforced by boldos/deny.toml).
 - preowned (Mattt), MIT license: `boldos` runs it to read a Mac's history. It is built from a pinned commit by
