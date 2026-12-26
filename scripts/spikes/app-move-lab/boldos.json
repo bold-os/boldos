@@ -1,0 +1,20 @@
+{
+ "format": 1,
+ "id": "labpool",
+ "version": "1",
+ "channel": "stable",
+ "priority": "normal",
+ "rows": [
+  {"id": "labpool-hub", "kind": "server", "managed": "sup", "expect": "up", "port": 18495,
+   "run": ["${package}/bin/labrow", "server", "18495", "${data}/state", "${data}/cell"],
+   "ready": {"port": 18495, "timeoutS": 30}},
+  {"id": "labpool-tick", "kind": "timer", "managed": "sup",
+   "run": ["${package}/bin/labrow", "tick", "labpool-tick", "${data}/state", "3"], "schedule": {"every": 15}},
+  {"id": "labpool-beat", "kind": "timer", "managed": "sup",
+   "run": ["${package}/bin/labrow", "tick", "labpool-beat", "${data}/state", "2"], "schedule": {"every": 60}},
+  {"id": "labpool-cell", "kind": "server", "managed": "session", "expect": "up", "stopGraceS": 10,
+   "run": ["${package}/bin/labrow", "session", "${data}/cell"]}
+ ],
+ "needs": {"network": {"listen": [18495], "outbound": []}, "session": "aqua", "session_data": ["cell"]},
+ "update": {"by": "boldos", "channel": "stable"}
+}

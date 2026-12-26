@@ -1,0 +1,39 @@
+{
+  "json_format_version": [1, 0],
+  "smartctl": {
+    "version": [7, 4],
+    "argv": ["smartctl", "-j", "-a", "/dev/disk12"],
+    "exit_status": 0
+  },
+  "device": {
+    "name": "/dev/disk12",
+    "info_name": "IOService:/synthetic/fixture",
+    "type": "nvme",
+    "protocol": "NVMe"
+  },
+  "model_name": "Example NVMe SSD 1TB",
+  "serial_number": "FAKE-SERIAL-9999",
+  "firmware_version": "1.0",
+  "user_capacity": {"blocks": 1953525168, "bytes": 1000204886016},
+  "smart_status": {"passed": true, "nvme": {"value": 0}},
+  "nvme_smart_health_information_log": {
+    "critical_warning": 0,
+    "temperature": 41,
+    "available_spare": 100,
+    "available_spare_threshold": 10,
+    "percentage_used": 3,
+    "data_units_read": 23456789,
+    "data_units_written": 12345678,
+    "host_reads": 345678901,
+    "host_writes": 234567890,
+    "controller_busy_time": 1000,
+    "power_cycles": 321,
+    "power_on_hours": 1234,
+    "unsafe_shutdowns": 12,
+    "media_errors": 0,
+    "num_err_log_entries": 0
+  },
+  "temperature": {"current": 41},
+  "power_cycle_count": 321,
+  "power_on_time": {"hours": 1234}
+}

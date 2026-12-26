@@ -1,0 +1,22 @@
+name: Something broke
+description: BoldOS did something wrong, or said something that is not true
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A security fault does not go here: use "Report a vulnerability" under Security. Take names, keys and addresses out of what you paste.
+  - type: input
+    id: version
+    attributes: { label: BoldOS version, description: "The `version` line of `boldos status`" }
+    validations: { required: true }
+  - type: input
+    id: mac
+    attributes: { label: Mac and macOS, placeholder: "Mac mini M4, macOS 26.6" }
+    validations: { required: true }
+  - type: textarea
+    id: what
+    attributes: { label: What did you run, what did you see, and what did you expect? }
+    validations: { required: true }
+  - type: textarea
+    id: verify
+    attributes: { label: The red lines, description: "`boldos verify | grep RED`", render: text }

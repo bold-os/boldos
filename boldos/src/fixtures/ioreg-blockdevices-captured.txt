@@ -1,0 +1,322 @@
++-o AppleSDXCBlockStorageDevice  <class AppleSDXCBlockStorageDevice, id 0x100000b79, registered, matched, active, busy 0 (0 ms), retain 10>
+  | {
+  |   "IOClass" = "AppleSDXCBlockStorageDevice"
+  |   "CFBundleIdentifier" = "com.apple.driver.AppleSDXC"
+  |   "IOProviderClass" = "AppleSDXCSlot"
+  |   "IOMaximumBlockCountRead" = 65535
+  |   "IOCommandPoolSize" = 64
+  |   "IOMaximumBlockCountWrite" = 65535
+  |   "IOMediaIcon" = {"IOBundleResourceFile"="SD.icns","CFBundleIdentifier"="com.apple.iokit.IOSCSIArchitectureModelFamily"}
+  |   "IOProbeScore" = 0
+  |   "IOMatchedAtBoot" = Yes
+  |   "IOPowerManagement" = {"CapabilityFlags"=0,"MaxPowerState"=4,"ActivityTickles"=0,"DevicePowerState"=0,"IdleTimerPeriod"=15000,"DriverPowerState"=0,"CurrentPowerState"=0}
+  |   "device-type" = "Generic"
+  |   "IOMatchCategory" = "IODefaultMatchCategory"
+  |   "IOReportLegend" = ({"IOReportChannels"=((6000017649462957906,21474967554,"AppleSDXCBlockStorageDevice Power State")),"IOReportGroupName"="SDXC Controller","IOReportChannelInfo"={"IOReportChannelUnit"=72058115876454424}})
+  |   "Protocol Characteristics" = {"Physical Interconnect"="Secure Digital","Physical Interconnect Location"="Internal"}
+  |   "IOReportLegendPublic" = Yes
+  |   "Device Characteristics" = {"Vendor Name"="Apple","Product Name"="Built In SDXC Reader"}
+  |   "IOPersonalityPublisher" = "com.apple.driver.AppleSDXC"
+  |   "CFBundleIdentifierKernel" = "com.apple.driver.AppleSDXC"
+  |   "IOPMResetPowerStateOnWake" = Yes
+  | }
+  | 
+  +-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x100000b7b, registered, matched, active, busy 0 (0 ms), retain 6>
+      {
+        "IOPropertyMatch" = {"device-type"="Generic"}
+        "CFBundleIdentifier" = "com.apple.iokit.IOStorageFamily"
+        "IOProviderClass" = "IOBlockStorageDevice"
+        "IOClass" = "IOBlockStorageDriver"
+        "IOPersonalityPublisher" = "com.apple.iokit.IOStorageFamily"
+        "CFBundleIdentifierKernel" = "com.apple.iokit.IOStorageFamily"
+        "IOProbeScore" = 0
+        "IOMatchedAtBoot" = Yes
+        "Statistics" = {"Operations (Write)"=0,"Latency Time (Write)"=0,"Bytes (Read)"=0,"Errors (Write)"=0,"Total Time (Read)"=0,"Latency Time (Read)"=0,"Retries (Read)"=0,"Errors (Read)"=0,"Total Time (Write)"=0,"Bytes (Write)"=0,"Operations (Read)"=0,"Retries (Write)"=0}
+        "IOMatchCategory" = "IODefaultMatchCategory"
+        "IOPowerManagement" = {"CapabilityFlags"=0,"CurrentPowerState"=0}
+      }
+      
+
++-o NS_01@1  <class IOEmbeddedNVMeBlockDevice, id 0x100000aff, registered, matched, active, busy 0 (74 ms), retain 7>
+  | {
+  |   "Logical Block Size" = 4096
+  |   "IOMaximumBlockCountWrite" = 256
+  |   "IOMaximumSegmentByteCountRead" = 1048576
+  |   "IOReportLegendPublic" = Yes
+  |   "IOMaximumSegmentByteCountWrite" = 1048576
+  |   "NamespaceID" = 1
+  |   "IOMaximumSegmentCountRead" = 256
+  |   "IOMaximumSegmentCountWrite" = 256
+  |   "IOStorageFeatures" = {"Unmap"=Yes,"Priority"=Yes,"Barrier"=Yes,"QueuedFlush"=Yes}
+  |   "IOUnit" = 1
+  |   "NamespaceUUID" = 0
+  |   "Encryption" = Yes
+  |   "Device Characteristics" = {"Serial Number"="FAKE-SERIAL-0001","Medium Type"="Solid State","Product Name"="APPLE SSD AP2048R","Vendor Name"="","Product Revision Level"="591"}
+  |   "IOMaximumBlockCountRead" = 256
+  |   "IOCFPlugInTypes" = {"AA0FA6F9-C2D6-457F-B10B-59A13253292F"="NVMeSMARTLib.plugin"}
+  |   "IOMinimumSegmentAlignmentByteCount" = 4096
+  |   "IOMaximumByteCountRead" = 1048576
+  |   "IOMaximumByteCountWrite" = 1048576
+  |   "device-type" = "Generic"
+  |   "EmbeddedDeviceTypeRoot" = Yes
+  |   "Physical Block Size" = 4096
+  |   "Protocol Characteristics" = {"Physical Interconnect"="Apple Fabric","Physical Interconnect Location"="Internal"}
+  |   "IOReportLegend" = ({"IOReportGroupName"="NVMe","IOReportChannels"=((6082504312848663127,6442450945,"Tier0 BW Scale Factor"),(6082504312865440343,6442450945,"Tier1 BW Scale Factor"),(6082504312882217559,6442450945,"Tier2 BW Scale Factor"),(6082504312898994775,6442450945,"Tier3 BW Scale Factor")),"IOReportChannelInfo"={"IOReportChannelUnit"=0},"IOReportSubGroupName"="BW Limits"},{"IOReportGroupName"="NVMe","IOReportChannels"=((6084209303804800357,6442450945,"Total time elapsed"),(6082504312848654368,6442450945,"Tier0 Throttle Time"),(6082504312865431584,6442450945,"Tier1 Throttle Time"),(6082504312882208800,6442450945,"Tier2 Throttle Time"),(6082504312898986016,6442450945,"Tier3 Throttle Time")),"IOReportChannelInfo"={"IOReportChannelUnit"=0},"IOReportSubGroupName"="Time weighted throttle statistics"})
+  |   "ThermalThrottlingSupported" = Yes
+  |   "NVMe SMART Capable" = Yes
+  | }
+  | 
+  +-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x100000b01, registered, matched, active, busy 0 (74 ms), retain 8>
+    | {
+    |   "IOClass" = "IOBlockStorageDriver"
+    |   "CFBundleIdentifier" = "com.apple.iokit.IOStorageFamily"
+    |   "IOProviderClass" = "IOBlockStorageDevice"
+    |   "IOPropertyMatch" = {"device-type"="Generic"}
+    |   "IOPowerManagement" = {"CapabilityFlags"=0,"CurrentPowerState"=0}
+    |   "IOProbeScore" = 0
+    |   "IOMatchedAtBoot" = Yes
+    |   "IOGeneralInterest" = "IOCommand is not serializable"
+    |   "IOMatchCategory" = "IODefaultMatchCategory"
+    |   "Statistics" = {"Operations (Write)"=868874511,"Latency Time (Write)"=0,"Bytes (Read)"=45089976242176,"Errors (Write)"=0,"Total Time (Read)"=345592012479305,"Latency Time (Read)"=0,"Retries (Read)"=0,"Errors (Read)"=0,"Total Time (Write)"=40104214582178,"Bytes (Write)"=17641007583232,"Operations (Read)"=1115289722,"Retries (Write)"=0}
+    |   "IOPersonalityPublisher" = "com.apple.iokit.IOStorageFamily"
+    |   "CFBundleIdentifierKernel" = "com.apple.iokit.IOStorageFamily"
+    | }
+    | 
+    +-o APPLE SSD AP2048R Media  <class IOMedia, id 0x100000b02, registered, matched, active, busy 0 (74 ms), retain 14>
+        {
+          "Content" = "GUID_partition_scheme"
+          "Removable" = No
+          "Whole" = Yes
+          "Leaf" = No
+          "BSD Name" = "disk0"
+          "Ejectable" = No
+          "Preferred Block Size" = 4096
+          "IOMediaIcon" = {"IOBundleResourceFile"="Internal.icns","CFBundleIdentifier"="com.apple.iokit.IOStorageFamily"}
+          "BSD Minor" = 0
+          "IOPolledInterfaceStack" = "IOPolledFilePollers is not serializable"
+          "Writable" = Yes
+          "IOGeneralInterest" = "IOCommand is not serializable"
+          "BSD Major" = 1
+          "Size" = 2001111162880
+          "IOBusyInterest" = "IOCommand is not serializable"
+          "Open" = Yes
+          "Content Hint" = ""
+          "BSD Unit" = 0
+        }
+        
+
++-o IOBlockStorageServices  <class IOBlockStorageServices, id 0x100c5c66c, registered, matched, active, busy 0 (3 ms), retain 6>
+  | {
+  |   "IOMinimumSegmentAlignmentByteCount" = 4
+  |   "device-type" = "Generic"
+  |   "Protocol Characteristics" = {"Physical Interconnect"="USB","Read Time Out Duration"=30000,"SCSI Logical Unit Number"=0,"Physical Interconnect Location"="External","Write Time Out Duration"=30000,"Retry Count"=20}
+  |   "Device Characteristics" = {"Vendor Name"="Generic-","Product Name"="SD/MMC","Product Revision Level"="1.00"}
+  | }
+  | 
+  +-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x100c5c66d, registered, matched, active, busy 0 (1 ms), retain 6>
+      {
+        "IOPropertyMatch" = {"device-type"="Generic"}
+        "CFBundleIdentifier" = "com.apple.iokit.IOStorageFamily"
+        "IOProviderClass" = "IOBlockStorageDevice"
+        "IOClass" = "IOBlockStorageDriver"
+        "IOPersonalityPublisher" = "com.apple.iokit.IOStorageFamily"
+        "CFBundleIdentifierKernel" = "com.apple.iokit.IOStorageFamily"
+        "IOProbeScore" = 0
+        "IOMatchedAtBoot" = Yes
+        "Statistics" = {"Operations (Write)"=0,"Latency Time (Write)"=0,"Bytes (Read)"=0,"Errors (Write)"=0,"Total Time (Read)"=0,"Latency Time (Read)"=0,"Retries (Read)"=0,"Errors (Read)"=0,"Total Time (Write)"=0,"Bytes (Write)"=0,"Operations (Read)"=0,"Retries (Write)"=0}
+        "IOMatchCategory" = "IODefaultMatchCategory"
+        "IOPowerManagement" = {"CapabilityFlags"=0,"CurrentPowerState"=0}
+      }
+      
+
++-o IOBlockStorageServices  <class IOBlockStorageServices, id 0x100c5c672, registered, matched, active, busy 0 (3 ms), retain 6>
+  | {
+  |   "IOMinimumSegmentAlignmentByteCount" = 4
+  |   "device-type" = "Generic"
+  |   "Protocol Characteristics" = {"Physical Interconnect"="USB","Read Time Out Duration"=30000,"SCSI Logical Unit Number"=1,"Physical Interconnect Location"="External","Write Time Out Duration"=30000,"Retry Count"=20}
+  |   "Device Characteristics" = {"Vendor Name"="Generic-","Product Name"="Micro SD/M2","Product Revision Level"="1.08"}
+  | }
+  | 
+  +-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x100c5c673, registered, matched, active, busy 0 (1 ms), retain 6>
+      {
+        "IOPropertyMatch" = {"device-type"="Generic"}
+        "CFBundleIdentifier" = "com.apple.iokit.IOStorageFamily"
+        "IOProviderClass" = "IOBlockStorageDevice"
+        "IOClass" = "IOBlockStorageDriver"
+        "IOPersonalityPublisher" = "com.apple.iokit.IOStorageFamily"
+        "CFBundleIdentifierKernel" = "com.apple.iokit.IOStorageFamily"
+        "IOProbeScore" = 0
+        "IOMatchedAtBoot" = Yes
+        "Statistics" = {"Operations (Write)"=0,"Latency Time (Write)"=0,"Bytes (Read)"=0,"Errors (Write)"=0,"Total Time (Read)"=0,"Latency Time (Read)"=0,"Retries (Read)"=0,"Errors (Read)"=0,"Total Time (Write)"=0,"Bytes (Write)"=0,"Operations (Read)"=0,"Retries (Write)"=0}
+        "IOMatchCategory" = "IODefaultMatchCategory"
+        "IOPowerManagement" = {"CapabilityFlags"=0,"CurrentPowerState"=0}
+      }
+      
+
++-o AppleDiskImageDevice@0  <class AppleDiskImageDevice, id 0x100001398, registered, matched, active, busy 0 (16 ms), retain 10>
+  | {
+  |   "IOMaximumBlockCountWrite" = 4096
+  |   "DaemonPID" = 6545
+  |   "Physical Interconnect Location" = "File"
+  |   "RootDeviceEntryID" = 4294970111
+  |   "owner-uid" = 0
+  |   "IOUserClientClass" = "DIDeviceIOUserClient"
+  |   "IOStorageFeatures" = {"Priority"=Yes,"Barrier"=Yes}
+  |   "IOUnit" = 0
+  |   "Device Characteristics" = {"Serial Number"="FAKE-SERIAL-0002","Medium Type"="Solid State","Product Name"="Disk Image","Vendor Name"="Apple","Product Revision Level"="598.0.1"}
+  |   "IOServiceBusyTimeoutExtensions" = 8
+  |   "owner-gid" = 0
+  |   "owner-mode" = 288
+  |   "IOMaximumBlockCountRead" = 4096
+  |   "IOMaximumByteCountRead" = 2097152
+  |   "sparse-backend" = No
+  |   "Protocol Characteristics" = {"Physical Interconnect"="Virtual Interface","Physical Interconnect Location"="File"}
+  |   "device-type" = "Generic"
+  |   "image-encrypted" = No
+  |   "IOMaximumByteCountWrite" = 2097152
+  |   "IOMinimumSegmentAlignmentByteCount" = 4
+  |   "High Throughput Options" = 1
+  |   "autodiskmount" = No
+  |   "InstanceID" = "00000000-0000-4000-8000-000000000001"
+  |   "DiskImageURL" = "file:///System/Library/AssetsV2/com_apple_MobileAsset_iOSSimulatorRuntime/c6f07ed8ec1586ca140801a2c7c60f478e947602.asset/AssetData/Restore/094-26194-058.dmg"
+  |   "image-format-read-only" = Yes
+  | }
+  | 
+  +-o DIDeviceIOUserClient  <class DIDeviceIOUserClient, id 0x100001399, !registered, !matched, active, busy 0, retain 6>
+  |   {
+  |     "IOUserClientCreator" = "pid 6545, diskimagesiod"
+  |     "IOUserClientDefaultLocking" = Yes
+  |   }
+  |   
+  +-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x10000139a, registered, matched, active, busy 0 (16 ms), retain 8>
+    | {
+    |   "IOClass" = "IOBlockStorageDriver"
+    |   "CFBundleIdentifier" = "com.apple.iokit.IOStorageFamily"
+    |   "IOProviderClass" = "IOBlockStorageDevice"
+    |   "IOPropertyMatch" = {"device-type"="Generic"}
+    |   "IOPowerManagement" = {"CapabilityFlags"=0,"CurrentPowerState"=0}
+    |   "IOProbeScore" = 0
+    |   "IOMatchedAtBoot" = Yes
+    |   "IOGeneralInterest" = "IOCommand is not serializable"
+    |   "IOMatchCategory" = "IODefaultMatchCategory"
+    |   "Statistics" = {"Operations (Write)"=0,"Latency Time (Write)"=0,"Bytes (Read)"=21976118784,"Errors (Write)"=0,"Total Time (Read)"=992391990090,"Latency Time (Read)"=0,"Retries (Read)"=0,"Errors (Read)"=0,"Total Time (Write)"=0,"Bytes (Write)"=0,"Operations (Read)"=2650715,"Retries (Write)"=0}
+    |   "IOPersonalityPublisher" = "com.apple.iokit.IOStorageFamily"
+    |   "CFBundleIdentifierKernel" = "com.apple.iokit.IOStorageFamily"
+    | }
+    | 
+    +-o Apple Disk Image Media  <class IOMedia, id 0x10000139b, registered, matched, active, busy 0 (16 ms), retain 13>
+        {
+          "Content" = "GUID_partition_scheme"
+          "Removable" = Yes
+          "Whole" = Yes
+          "Leaf" = No
+          "BSD Name" = "disk4"
+          "Ejectable" = Yes
+          "Preferred Block Size" = 512
+          "IOMediaIcon" = {"IOBundleResourceFile"="Removable.icns","CFBundleIdentifier"="com.apple.iokit.IOStorageFamily"}
+          "BSD Minor" = 20
+          "IOGeneralInterest" = "IOCommand is not serializable"
+          "Writable" = No
+          "BSD Major" = 1
+          "Size" = 17754523136
+          "IOBusyInterest" = "IOCommand is not serializable"
+          "Open" = Yes
+          "Content Hint" = ""
+          "BSD Unit" = 4
+        }
+        
+
++-o IODiskImageBlockStorageDeviceInKernel  <class IODiskImageBlockStorageDeviceInKernel, id 0x1000013be, registered, matched, active, busy 0 (34 ms), retain 6>
+  | {
+  |   "autodiskmount" = No
+  |   "IOMinimumSegmentAlignmentByteCount" = 4
+  |   "Protocol Characteristics" = {"Physical Interconnect"="Virtual Interface"}
+  |   "Device Characteristics" = {"Product Revision Level"="704","Product Name"="Disk Image","Vendor Name"="Apple"}
+  |   "device-type" = "Generic"
+  | }
+  | 
+  +-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x1000013bf, registered, matched, active, busy 0 (31 ms), retain 8>
+    | {
+    |   "IOClass" = "IOBlockStorageDriver"
+    |   "CFBundleIdentifier" = "com.apple.iokit.IOStorageFamily"
+    |   "IOProviderClass" = "IOBlockStorageDevice"
+    |   "IOPropertyMatch" = {"device-type"="Generic"}
+    |   "IOPowerManagement" = {"CapabilityFlags"=0,"CurrentPowerState"=0}
+    |   "IOProbeScore" = 0
+    |   "IOMatchedAtBoot" = Yes
+    |   "IOGeneralInterest" = "IOCommand is not serializable"
+    |   "IOMatchCategory" = "IODefaultMatchCategory"
+    |   "Statistics" = {"Operations (Write)"=0,"Latency Time (Write)"=0,"Bytes (Read)"=189853107712,"Errors (Write)"=0,"Total Time (Read)"=11672912563850,"Latency Time (Read)"=0,"Retries (Read)"=0,"Errors (Read)"=0,"Total Time (Write)"=0,"Bytes (Write)"=0,"Operations (Read)"=8699221,"Retries (Write)"=0}
+    |   "IOPersonalityPublisher" = "com.apple.iokit.IOStorageFamily"
+    |   "CFBundleIdentifierKernel" = "com.apple.iokit.IOStorageFamily"
+    | }
+    | 
+    +-o Apple disk image Media  <class IOMedia, id 0x1000013c0, registered, matched, active, busy 0 (31 ms), retain 13>
+        {
+          "Content" = "GUID_partition_scheme"
+          "Removable" = Yes
+          "Whole" = Yes
+          "Leaf" = No
+          "BSD Name" = "disk6"
+          "Ejectable" = Yes
+          "Preferred Block Size" = 512
+          "IOMediaIcon" = {"IOBundleResourceFile"="Removable.icns","CFBundleIdentifier"="com.apple.iokit.IOStorageFamily"}
+          "BSD Minor" = 24
+          "IOGeneralInterest" = "IOCommand is not serializable"
+          "Writable" = No
+          "BSD Major" = 1
+          "Size" = 18398348800
+          "IOBusyInterest" = "IOCommand is not serializable"
+          "Open" = Yes
+          "Content Hint" = ""
+          "BSD Unit" = 6
+        }
+        
+
++-o IODiskImageBlockStorageDeviceInKernel  <class IODiskImageBlockStorageDeviceInKernel, id 0x100b5bde1, registered, matched, active, busy 0 (15 ms), retain 6>
+  | {
+  |   "autodiskmount" = No
+  |   "IOMinimumSegmentAlignmentByteCount" = 4
+  |   "Protocol Characteristics" = {"Physical Interconnect"="Virtual Interface"}
+  |   "Device Characteristics" = {"Product Revision Level"="704","Product Name"="Disk Image","Vendor Name"="Apple"}
+  |   "device-type" = "Generic"
+  | }
+  | 
+  +-o IOBlockStorageDriver  <class IOBlockStorageDriver, id 0x100b5bde2, registered, matched, active, busy 0 (14 ms), retain 8>
+    | {
+    |   "IOClass" = "IOBlockStorageDriver"
+    |   "CFBundleIdentifier" = "com.apple.iokit.IOStorageFamily"
+    |   "IOProviderClass" = "IOBlockStorageDevice"
+    |   "IOPropertyMatch" = {"device-type"="Generic"}
+    |   "IOPowerManagement" = {"CapabilityFlags"=0,"CurrentPowerState"=0}
+    |   "IOProbeScore" = 0
+    |   "IOMatchedAtBoot" = Yes
+    |   "IOGeneralInterest" = "IOCommand is not serializable"
+    |   "IOMatchCategory" = "IODefaultMatchCategory"
+    |   "Statistics" = {"Operations (Write)"=0,"Latency Time (Write)"=0,"Bytes (Read)"=603044864,"Errors (Write)"=0,"Total Time (Read)"=15895427434,"Latency Time (Read)"=0,"Retries (Read)"=0,"Errors (Read)"=0,"Total Time (Write)"=0,"Bytes (Write)"=0,"Operations (Read)"=11435,"Retries (Write)"=0}
+    |   "IOPersonalityPublisher" = "com.apple.iokit.IOStorageFamily"
+    |   "CFBundleIdentifierKernel" = "com.apple.iokit.IOStorageFamily"
+    | }
+    | 
+    +-o Apple disk image Media  <class IOMedia, id 0x100b5bde3, registered, matched, active, busy 0 (14 ms), retain 13>
+        {
+          "Content" = "GUID_partition_scheme"
+          "Removable" = Yes
+          "Whole" = Yes
+          "Leaf" = No
+          "BSD Name" = "disk8"
+          "Ejectable" = Yes
+          "Preferred Block Size" = 512
+          "IOMediaIcon" = {"IOBundleResourceFile"="Removable.icns","CFBundleIdentifier"="com.apple.iokit.IOStorageFamily"}
+          "BSD Minor" = 28
+          "IOGeneralInterest" = "IOCommand is not serializable"
+          "Writable" = No
+          "BSD Major" = 1
+          "Size" = 2367718912
+          "IOBusyInterest" = "IOCommand is not serializable"
+          "Open" = Yes
+          "Content Hint" = ""
+          "BSD Unit" = 8
+        }
+        
+

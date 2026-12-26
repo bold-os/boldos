@@ -1,0 +1,24 @@
+# The one supervisor row (row.json). The sampler runs as _boldsvc (the SMC needs no root) and writes /var/boldos/energy;
+# `boldos energy` reads it as anyone.
+name = "energy"
+summary = "Energy use: a supervised sampler reads the watts this Mac draws (bold-power) and keeps a per-minute store; `boldos energy` shows kWh and an estimated cost. On by default; `boldos prefs set energy.measure off` stops the measuring."
+presets = ["server", "shared", "personal"]
+platforms = ["macos"]
+chassis = ["desktop", "laptop"]
+changes = "none"                 # no OS setting changes: it adds one supervisor row and a data folder of BoldOS's own: Tier 1
+lockout_risk = false
+registry_fragment = true         # apply writes registry.d/energy.json; helperd rebuilds the registry after a commit
+row_switch = "energy.measure"    # with this preference off, plan and setup do not add the row
+
+[grants]
+root = true        # the fragment is root-owned (the registry refuses any other); the data folder belongs to _boldsvc
+
+[footprint]
+files = ["{state}/registry/registry.d/energy.json", "/var/boldos/energy"]
+plists = []
+
+[commands]
+apply = "apply.sh"
+verify = "verify.sh"
+remove = "remove.sh"
+plan = "plan.sh"

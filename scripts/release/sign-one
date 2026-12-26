@@ -1,0 +1,16 @@
+#!/bin/sh
+# scripts/release/sign-one <file>: sign one Mach-O of a release (called by build-pkg's sign_binaries, eight at a time).
+# Environment from build-pkg: BOLD_SIGN_APP (the identity), KCARG (empty or "--keychain <path>"), SIGNED_LIST (a file; one line
+# is appended for each file signed and verified, so build-pkg can count them).
+set -eu
+f=$1
+# Each program is signed with its own file name as its identifier (TCC and the logs key on it). The app's executable takes the
+# bundle's identifier (BoldOS.app is sealed after its executable).
+case "$f" in
+  (*.app/*) set -- ;;
+  (*) set -- --identifier "$(basename "$f")" ;;
+esac
+# shellcheck disable=SC2086 # KCARG is empty or two words
+codesign --force --options runtime --timestamp ${KCARG:-} --sign "$BOLD_SIGN_APP" "$@" "$f"
+codesign --verify --strict "$f"
+printf '%s\n' "$f" >> "$SIGNED_LIST"

@@ -1,0 +1,44 @@
+[package]
+name = "bold-helperd"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "BoldOS privileged helper: sockets by caller class, verb table, tiers, lock, audit, jobs, module runner"
+license = "AGPL-3.0-only"
+
+# bold-proto, std, and one third-party crate: `nix`, for `getpeereid` (the peer uid of a socket connection; stable
+# std has none on macOS and our crates forbid unsafe). The owner approved it and its vendoring on 2026-12-09:
+# "simply do what nix does ... we can vendor too". Only these five features: `user` (Uid, Gid), `socket`
+# (needed by getpeereid's cfg), `fs` (statvfs, the disk guard in room.rs; O_NOFOLLOW in safe_read.rs), `signal` (SIGCONT, the
+# supervisor watchdog in supwatch.rs) and `dir` (`Dir::from_fd`: the app user pool's root walk lists an open
+# descriptor, never a path, pool.rs; nix's own `fdopendir` wrapper, no new crate). See vendor/boldos-crates/README.md.
+[dependencies]
+bold-proto = { path = "../bold-proto" }
+# Config, Ctx and the modules below the rest (docs/roadmap.md, milestone 1c), re-exported at this crate's root.
+bold-helper-core = { path = "../bold-helper-core" }
+# The process table (`kern.proc.all`), for the `lifeboat` verify line: is a root `bold-lifeboat` running? First-party,
+# safe API (the audited calls live in crates/bold-sys, shared with the supervisor and the lifeboat).
+bold-sys = { path = "../bold-sys" }
+# The lifeboat's own rules parser: helperd never arms a file the lifeboat would refuse; the swap reserve; the mlock
+# refusal text (crates/bold-lifeboat-contract, shared with bold-lifeboat).
+bold-lifeboat-contract = { path = "../bold-lifeboat-contract" }
+# The guest link's client side (`link::exchange`: one line out, one line back, 2 s deadlines), shared with the daemon in
+# the guest (docs/parts/guestlink.md). First-party; its own `nix` features (`socket`, `poll`) are already vendored.
+bold-guestlink = { path = "../bold-guestlink" }
+nix = { version = "=0.32.0", default-features = false, features = ["dir", "fs", "signal", "socket", "user"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# A print macro panics when the write fails (a full disk, a closed pipe). Use bold_proto::quiet (logeln!, outln!).
+[lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"
+
+[lib]
+name = "bold_helperd"
+path = "src/lib.rs"
+
+[[bin]]
+name = "bold-helperd"
+path = "src/main.rs"

@@ -1,0 +1,12 @@
+{
+  "name": "bold-web-ui",
+  "private": true,
+  "description": "The BoldOS dashboard page script. Plain TypeScript, no runtime library. Built at release time only; the output in dist/ is committed and embedded in bold-web.",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

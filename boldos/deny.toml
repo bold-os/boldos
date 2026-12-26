@@ -1,0 +1,53 @@
+# cargo-deny configuration (2026-11-24).
+#
+#   cargo deny check        the gate: advisories, licenses, bans and sources must all pass (exit 0)
+#
+# cargo-deny reads Cargo.lock and the RustSec advisory database (a network fetch of the public database; no
+# credentials). It does not build anything. Install: `cargo +1.95.0 install --locked cargo-deny` (0.22 needs rustc 1.95).
+# The crates themselves are vendored in vendor/boldos-crates (refresh: its README).
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+# A vulnerability is fixed by upgrading. An exception is allowed only when the affected code cannot be reached from
+# this crate and no fixed version exists; write the reason beside the ID. Nothing is ignored today.
+ignore = []
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+allow-wildcard-paths = true
+# rustix is the one third-party crate boldos may depend on directly (boldos/Cargo.toml). A new direct dependency
+# is a decision for the owner; this list refuses one that has not been decided. It is stricter than the other repos
+# (yanked, duplicate versions and any crate outside this list all fail) because the graph is these seven crates.
+allow = [
+    { crate = "boldos" },
+    { crate = "rustix" },
+    { crate = "bitflags" },
+    { crate = "errno" },
+    { crate = "libc" },
+    { crate = "linux-raw-sys" },
+    { crate = "windows-sys" },
+    { crate = "windows-link" },
+]
+
+[licenses]
+version = 2
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MIT",
+]
+confidence-threshold = 0.8
+
+[licenses.private]
+ignore = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

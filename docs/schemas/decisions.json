@@ -1,0 +1,58 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:boldos:schema:decisions",
+ "title": "The owner's decisions, <state>/decisions.json: root-owned 0644, changed only by helperd's verbs (docs/parts/needs.md)",
+ "type": "object",
+ "properties": {
+  "v": {
+   "type": "integer",
+   "const": 1,
+   "description": "The format; written by setup.apply."
+  },
+  "at": {
+   "type": "string",
+   "description": "When setup.apply wrote it."
+  },
+  "preset": {
+   "type": "string",
+   "enum": [
+    "server",
+    "shared",
+    "personal"
+   ],
+   "description": "The preset setup applied (before 2026-12-16 the key was profile)."
+  },
+  "filevault": {
+   "type": "string",
+   "description": "The FileVault choice (setup), empty when none."
+  },
+  "name": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "The host label (setup), or null."
+  },
+  "txn": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "The setup transaction, or null."
+  },
+  "prefs": {
+   "type": "object",
+   "description": "{\"<pref>\":\"<value>\"}: only the preferences the owner set that differ from the default (prefs.set). Every value is a string."
+  },
+  "prefs_at": {
+   "type": "object",
+   "description": "{\"<pref>\":\"<ts>\"}: when each was set."
+  },
+  "needs": {
+   "type": "object",
+   "description": "{\"<need>\":{\"answer\":\"ours|yours|off\",\"tool\":\"<id>\"|null,\"at\":\"<ts>\"}}: the answers the owner recorded (needs.set)."
+  }
+ },
+ "required": [],
+ "additionalProperties": false
+}

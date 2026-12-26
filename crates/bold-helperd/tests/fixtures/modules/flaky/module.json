@@ -1,0 +1,1 @@
+{"name":"flaky","category":"fixture","summary":"Fixture module flaky","presets":["shared"],"platforms":["macos","linux"],"changes":"none","lockout_risk":false,"commands":{"apply":"apply.sh","verify":"verify.sh","repair":"apply.sh","remove":"remove.sh","restore":"restore.sh","capture":"capture.sh"},"grants":{"root":true}}

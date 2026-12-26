@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:c2pa="http://c2pa.org/manifest" viewBox="66 67 1121 1121" width="1024" height="1024">
+  <title>BoldOS</title>
+  <!-- App tile -->
+  <rect x="66" y="67" width="1121" height="1121" rx="255" ry="255" fill="#F3F3F6"/>
+  <!-- Bold "B" with two counters cut out -->
+  <path fill="#000000" fill-rule="evenodd" d="     M 368 258 H 690     C 820 258 918 350 918 465     C 918 530 885 585 838 618     C 900 650 942 705 942 790     C 942 900 850 982 735 982     H 368 A 30 30 0 0 1 338 952     V 288 A 30 30 0 0 1 368 258 Z     M 484 396 H 688     C 735 396 766 428 766 470     C 766 515 735 545 688 545     H 484 Z     M 484 678 H 705     C 755 678 793 712 793 770     C 793 822 755 855 705 855     H 484 Z"/>
+  <!-- Window dots: diameter d = 36 (r = 18)
+       Center-to-center = 1.64d = 59, edge gap = 0.64d = 23, total width = 4.29d = 154 -->
+  <g fill="#FFFFFF">
+    <circle cx="376" cy="299" r="18"/>
+    <circle cx="435" cy="299" r="18"/>
+    <circle cx="494" cy="299" r="18"/>
+  </g>
+</svg>

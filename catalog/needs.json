@@ -1,0 +1,66 @@
+{
+ "format": 1,
+ "needs": [
+  {
+   "id": "backup",
+   "name": "Backup",
+   "summary": "A copy of this Mac's data somewhere else",
+   "defends": true,
+   "tools": [
+    {"id": "time-machine", "name": "Time Machine", "detect": {"module": "backup", "check": "tm_destination"}, "checks": ["tm_destination", "tm_latest"], "app": null},
+    {"id": "backblaze", "name": "Backblaze", "detect": {"module": "backup", "check": "backblaze"}, "checks": [], "app": null},
+    {"id": "arq", "name": "Arq", "detect": {"module": "backup", "check": "arq"}, "checks": [], "app": null},
+    {"id": "crashplan", "name": "CrashPlan", "detect": {"module": "backup", "check": "crashplan"}, "checks": [], "app": null},
+    {"id": "ccc", "name": "Carbon Copy Cloner", "detect": {"module": "backup", "check": "ccc"}, "checks": [], "app": null},
+    {"id": "restic", "name": "restic", "detect": {"module": "backup", "check": "restic"}, "checks": [], "app": null}
+   ]
+  },
+  {
+   "id": "remote-access",
+   "name": "Remote access",
+   "summary": "Reach this Mac from the owner's other devices",
+   "defends": false,
+   "tools": [
+    {"id": "tailscale", "name": "Tailscale", "detect": {"module": "tailnet", "check": "variant"}, "checks": ["variant", "state"], "app": null}
+   ]
+  },
+  {
+   "id": "local-models",
+   "name": "Local models",
+   "summary": "Run language models on this Mac",
+   "defends": false,
+   "tools": [
+    {"id": "ollama", "name": "Ollama", "detect": {"module": "agents", "check": "ollama"}, "checks": [], "app": "ollama"}
+   ]
+  },
+  {
+   "id": "agents",
+   "name": "Coding agents",
+   "summary": "An agent that works on this Mac for the owner",
+   "defends": false,
+   "tools": [
+    {"id": "claude-code", "name": "Claude Code", "detect": {"module": "agents", "check": "claude_code"}, "checks": [], "app": null},
+    {"id": "codex", "name": "Codex", "detect": {"module": "agents", "check": "codex"}, "checks": [], "app": null},
+    {"id": "agent-deck", "name": "agent-deck", "detect": {"module": "agents", "check": "agent_deck"}, "checks": [], "app": null}
+   ]
+  },
+  {
+   "id": "token-tracking",
+   "name": "Token tracking",
+   "summary": "Count the tokens and the cost of the agents on this Mac and the owner's other Macs (boldos tokens; opt-in: module.tokens)",
+   "defends": false,
+   "tools": [
+    {"id": "boldos-tokens", "name": "boldos tokens", "detect": {"module": "tokens", "check": "store"}, "checks": [], "app": null}
+   ]
+  },
+  {
+   "id": "slim-simulators",
+   "name": "Slim simulators",
+   "summary": "iOS simulators with unused services off, for fast agent test runs (boldos sim run --slim)",
+   "defends": false,
+   "tools": [
+    {"id": "simslim", "name": "simslim", "detect": {"module": "agents", "check": "simslim"}, "checks": [], "app": null}
+   ]
+  }
+ ]
+}

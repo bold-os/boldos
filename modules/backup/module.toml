@@ -1,0 +1,21 @@
+name = "backup"
+summary = "Report Time Machine (destination, auto backup, age of the last backup, data paths) and detect Backblaze, Arq, CrashPlan, Carbon Copy Cloner and restic. It never installs or changes a backup tool."
+presets = ["server", "shared", "personal"]
+platforms = ["macos"]
+chassis = ["desktop", "laptop"]
+changes = "none"                 # no OS setting changes: Tier 1
+lockout_risk = false
+verify_only = true                # choosing and signing in to a backup is a human step; v0.1 only observes
+guidance = ["backup: nothing would change. v0.1 only reports Time Machine and detects Backblaze, Arq, CrashPlan, Carbon Copy Cloner and restic."]
+
+[grants]
+root = false       # tmutil status, destinationinfo and isexcluded run as the person
+# tmutil latestbackup may need Full Disk Access on a real Mac; then the date comes from the Time Machine plist, and the
+# line says denied when that cannot be read either.
+
+[footprint]
+files = []
+plists = []
+
+[commands]
+verify = "verify.sh"

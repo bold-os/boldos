@@ -1,0 +1,2 @@
+{"type":"user","isSidechain":true,"sessionId":"parent-id","cwd":"/Users/CANARYUSER/git/proj","timestamp":"2026-12-17T10:05:00.000Z","message":{"role":"user","content":"CANARY task instruction"}}
+{"type":"assistant","isSidechain":true,"sessionId":"parent-id","cwd":"/Users/CANARYUSER/git/proj","requestId":"req_sub","timestamp":"2026-12-17T10:05:01.000Z","message":{"id":"msg_SUB","model":"claude-sonnet-5-5","content":[{"type":"text","text":"CANARY"}],"usage":{"input_tokens":7,"output_tokens":8,"cache_read_input_tokens":9}}}

@@ -1,0 +1,1 @@
+{"v":1,"id":"fixture","exit":0,"envelope":{"ok":true,"action":"status","changed":false,"job":null,"plan":null,"checks":[],"next":["boldos verify --json"],"ask_user":null,"error":null,"suggestion":null,"data":{"preset":"server","services":{"up":3,"down":0}}}}

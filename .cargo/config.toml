@@ -1,0 +1,8 @@
+# Offline builds (2026-11-24, the owner: "vendor its rustix and the crates it pulls, so a fresh box builds offline").
+# Every crate in Cargo.lock comes from vendor/boldos-crates/crates, never from crates.io. How to refresh it:
+# vendor/boldos-crates/README.md.
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor/boldos-crates/crates"

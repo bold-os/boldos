@@ -1,0 +1,145 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:boldos:schema:request",
+ "title": "A helper request, one JSON line on the socket",
+ "type": "object",
+ "properties": {
+  "v": {
+   "type": "integer",
+   "const": 1,
+   "description": "Wire version."
+  },
+  "id": {
+   "type": "string",
+   "description": "Caller-chosen request id, echoed in the response."
+  },
+  "verb": {
+   "type": "string",
+   "enum": [
+    "status",
+    "verify",
+    "plan",
+    "logs",
+    "events",
+    "timeline",
+    "energy",
+    "energy.apps",
+    "battery",
+    "cpu",
+    "device",
+    "tcc",
+    "tokens",
+    "approval",
+    "job",
+    "job.wait",
+    "app",
+    "update",
+    "survive",
+    "apply",
+    "module.repair",
+    "confirm",
+    "svc.start",
+    "svc.stop",
+    "svc.restart",
+    "app.install",
+    "app.upgrade",
+    "app.start",
+    "app.stop",
+    "model.pull",
+    "survive.pre",
+    "update.apply",
+    "update.rollback",
+    "expose.tailnet",
+    "expose.off",
+    "dashboard.link",
+    "apple.signin",
+    "apple.signin.allow",
+    "apple.signin.deny",
+    "approval.ok",
+    "setup.apply",
+    "app.remove",
+    "app.isolate",
+    "expose.lan",
+    "approval.passphrase.set",
+    "approval.reset",
+    "approval.delegate.add",
+    "approval.delegate.remove",
+    "lifeboat.arm",
+    "lifeboat.disarm",
+    "vm.shutdown",
+    "uninstall",
+    "needs",
+    "needs.set",
+    "prefs",
+    "prefs.set",
+    "secret",
+    "secret.check",
+    "secret.redact",
+    "secret.scan",
+    "secret.add",
+    "secret.rotate",
+    "secret.remove",
+    "secret.grant",
+    "secret.revoke",
+    "secret.resolve",
+    "disk",
+    "disk.proposals",
+    "disk.rubric",
+    "disk.rubric.set",
+    "disk.mark",
+    "disk.clean",
+    "disk.tm.exclude",
+    "disk.tm.include",
+    "spotlight.exclude",
+    "spotlight.include",
+    "room",
+    "plugin",
+    "plugin.record",
+    "plugin.forget",
+    "plugin.trust",
+    "plugin.untrust"
+   ],
+   "description": "A name from the verb table."
+  },
+  "args": {
+   "type": "object",
+   "description": "Arguments, checked per verb against the verb table."
+  },
+  "plan": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "Plan id to apply, or null."
+  },
+  "caller": {
+   "type": "string",
+   "enum": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "description": "Audit label only. Authority comes from the socket the request arrived on."
+  },
+  "tty": {
+   "type": "boolean",
+   "description": "The client's stdin and stderr are a terminal. Only the root socket reads it."
+  },
+  "passphrase": {
+   "type": "string",
+   "description": "The approval passphrase: the new one for approval.passphrase.set, else the human factor of a Tier 2 call. Never logged."
+  },
+  "delegate": {
+   "type": "string",
+   "description": "A delegate's token (BOLD_DELEGATE_TOKEN), sent only on a verb a delegate may call (approval.ok). helperd keeps its SHA-256 only. Never logged."
+  }
+ },
+ "required": [
+  "v",
+  "id",
+  "verb",
+  "args",
+  "caller"
+ ],
+ "additionalProperties": false
+}

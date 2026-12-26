@@ -1,0 +1,38 @@
+[package]
+name = "boldos"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "BoldOS supervisor: runs, probes and restarts services on the vendored s6 stack"
+license = "AGPL-3.0-only"
+
+# Two third-party crates, on purpose: rustix (and nix, for getpeereid, 2026-12-11, and close of an inherited fd number, 2026-12-20) (bold-proto is first-party, std only: it holds the shared json.rs). The rule was zero (supply chain, the owner 2026-11-03).
+# The owner lifted it for rustix alone on 2026-11-24, because "never unsafe" (2026-11-23) outranks it:
+# rustix is the safe form of kill, getuid, dup2 onto fd 0/2, a dup onto a free fd number and FD_CLOEXEC on an fd we hold.
+# Only the features used. It brings three crates of its own on macOS (bitflags, errno, libc), all
+# pinned in Cargo.lock and vendored in vendor/boldos-crates (.cargo/config.toml), so a build needs
+# no network. Add nothing else here; a call with no safe form in rustix or nix goes to crates/bold-sys (this crate
+# forbids unsafe code, 2026-12-20).
+[dependencies]
+rustix = { version = "1.1", default-features = false, features = ["std", "process", "stdio"] }
+bold-proto = { path = "../crates/bold-proto" }
+# The audited system calls (decision D3 addendum): moved out of src/sys.rs on 2026-12-12 (those shared with the lifeboat)
+# and 2026-12-20 (the rest: exec in place, responsibility_*, argv, local time, the signal flags).
+bold-sys = { path = "../crates/bold-sys" }
+# The one reader of the lifeboat's log (`bold finish`, src/state.rs); helperd reads it with the same code. std and
+# bold-proto only.
+bold-lifeboat-contract = { path = "../crates/bold-lifeboat-contract" }
+# nix, for `getpeereid` (the peer uid of a control-socket connection: only uid 0 may change state, src/daemon.rs). The same
+# vendored, pinned crate `bold-helperd` uses (vendor/boldos-crates/README.md); rustix 1.1's `socket_peercred` is Linux-only.
+# Only `socket` (the getpeereid gate) and `user` (Uid, and `User::from_name` to find `_boldsvc`).
+nix = { version = "=0.32.0", default-features = false, features = ["socket", "user"] }
+
+# No unsafe code (2026-12-20): the calls with no safe form in std, rustix or nix moved to crates/bold-sys, the one
+# crate with unsafe code (scripts/rust-safety.sh, rule 4).
+[lints.rust]
+unsafe_code = "forbid"
+
+# The binary is `bold-sup`, the name the release installs it under: one name everywhere (2026-12-16; it was `bold`).
+[[bin]]
+name = "bold-sup"
+path = "src/main.rs"

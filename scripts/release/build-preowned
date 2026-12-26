@@ -1,0 +1,98 @@
+#!/bin/sh
+# scripts/release/build-preowned: build preowned (MIT, https://github.com/mattt/preowned) from a pinned source.
+#
+#   scripts/release/build-preowned <out-dir>     -> <out-dir>/preowned, <out-dir>/licenses/*
+#
+# preowned serves the models built into macOS through the OpenAI API (docs/history/architecture-v0.1.md section 16, SPIKE-9).
+# Its release binary is ad-hoc signed, so we build it here and build-pkg signs it with our Developer ID.
+#
+# Pins: one commit (the v0.1.0 tag), checked by the SHA-256 of its GitHub tarball. SwiftPM then resolves from the
+# package's own Package.resolved with automatic resolution off, so every dependency stays at its pinned revision.
+# The dependency sources still come from GitHub at build time (SwiftPM checks out each pinned revision).
+#
+# Toolchain: preowned needs the macOS 27 SDK even to run on macOS 26 (its README). It declares swift-tools 6.2 and
+# macOS 26. The build uses an explicit DEVELOPER_DIR, never xcode-select's choice:
+#   BOLD_PREOWNED_XCODE   the Developer dir to build with (default: the newest /Applications/Xcode*.app whose
+#                           SDK is 27 or later). Set it to override.
+# Environment:
+#   BOLD_PREOWNED_TARBALL  a local copy of the pinned tarball (default: download it)
+#   BOLD_PREOWNED_SCRATCH  keep the source and build here (default: a temp dir, removed on exit)
+set -eu
+
+PREOWNED_COMMIT="a48e9674ed3a2e6b0be3ea069912c94ead57f7ce"   # tag v0.1.0
+PREOWNED_SHA256="c89d03ecbcc8f0fc7197b697dbbd1adb0b780cf5e573b7220d09c51933eb857d"
+PREOWNED_URL="https://github.com/mattt/preowned/archive/$PREOWNED_COMMIT.tar.gz"
+MIN_SDK_MAJOR=27
+
+die() { echo "build-preowned: $*" >&2; exit 1; }
+
+sha256_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
+
+# check_sha <file> <expected>: fail unless the file has the pinned digest.
+check_sha() {
+  got="$(sha256_of "$1")"
+  [ "$got" = "$2" ] || die "SHA-256 mismatch for $1: got $got, pinned $2"
+}
+
+# sdk_major <developer dir>: the major version of its macOS SDK, or empty.
+sdk_major() {
+  v="$(DEVELOPER_DIR="$1" xcrun --sdk macosx --show-sdk-version 2>/dev/null)" || return 0
+  printf '%s\n' "${v%%.*}"
+}
+
+# pick_developer_dir: BOLD_PREOWNED_XCODE, else the first /Applications/Xcode*.app with a new enough SDK.
+pick_developer_dir() {
+  if [ -n "${BOLD_PREOWNED_XCODE:-}" ]; then printf '%s\n' "$BOLD_PREOWNED_XCODE"; return 0; fi
+  for app in /Applications/Xcode*.app; do
+    d="$app/Contents/Developer"
+    [ -d "$d" ] || continue
+    m="$(sdk_major "$d")"
+    case "$m" in ''|*[!0-9]*) continue ;; esac
+    if [ "$m" -ge "$MIN_SDK_MAJOR" ]; then printf '%s\n' "$d"; return 0; fi
+  done
+  return 1
+}
+
+[ "${1:-}" != --check-sha ] || { check_sha "$2" "$3"; exit 0; }   # used by the test
+[ $# -eq 1 ] || die "usage: build-preowned <out-dir>"
+OUT="$1"
+mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"
+
+DEV="$(pick_developer_dir)" || die "no Xcode with a macOS $MIN_SDK_MAJOR SDK found (set BOLD_PREOWNED_XCODE)"
+export DEVELOPER_DIR="$DEV"
+echo "build-preowned: DEVELOPER_DIR=$DEV ($(swift --version 2>&1 | head -n 1))"
+
+if [ -n "${BOLD_PREOWNED_SCRATCH:-}" ]; then
+  S="$BOLD_PREOWNED_SCRATCH"; mkdir -p "$S"
+else
+  S="$(mktemp -d "${TMPDIR:-/tmp}/build-preowned.XXXXXX")"
+  trap 'rm -rf "$S"' EXIT
+fi
+
+TGZ="${BOLD_PREOWNED_TARBALL:-$S/preowned.tar.gz}"
+[ -f "$TGZ" ] || curl -fsSL "$PREOWNED_URL" -o "$TGZ"
+check_sha "$TGZ" "$PREOWNED_SHA256"
+SRC="$S/src"
+rm -rf "$SRC"; mkdir -p "$SRC"
+tar xzf "$TGZ" -C "$SRC" --strip-components=1
+[ -f "$SRC/Package.resolved" ] || die "the pinned source has no Package.resolved"
+
+cd "$SRC"
+swift build -c release --product preowned --disable-automatic-resolution --scratch-path "$S/build"
+BIN="$(swift build -c release --product preowned --disable-automatic-resolution --scratch-path "$S/build" --show-bin-path)/preowned"
+[ -x "$BIN" ] || die "no binary at $BIN"
+cp "$BIN" "$OUT/preowned"
+
+# Licences: preowned's own, and every dependency's that SwiftPM checked out.
+mkdir -p "$OUT/licenses"
+cp "$SRC/LICENSE.md" "$OUT/licenses/preowned-LICENSE.md"
+for d in "$S/build/checkouts"/*; do
+  [ -d "$d" ] || continue
+  n="$(basename "$d")"
+  for f in "$d"/LICENSE "$d"/LICENSE.txt "$d"/LICENSE.md "$d"/NOTICE.txt; do
+    [ -f "$f" ] || continue
+    cp "$f" "$OUT/licenses/preowned-dep-$n-$(basename "$f")"
+  done
+done
+echo "build-preowned: $OUT/preowned ($(du -k "$OUT/preowned" | cut -f1) KB), $(ls "$OUT/licenses" | wc -l | tr -d ' ') licence files"

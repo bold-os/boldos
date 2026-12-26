@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "rows": [
+    {
+      "id": "tokens-scan",
+      "kind": "timer",
+      "managed": "sup",
+      "run": ["/usr/local/bin/boldos", "tokens", "scan", "--budget", "60s"],
+      "schedule": { "every": 3600, "jitterS": 300 },
+      "priority": "background",
+      "rssCapMb": 512,
+      "writeBudgetGbDay": 1
+    }
+  ]
+}

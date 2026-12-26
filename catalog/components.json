@@ -1,0 +1,33 @@
+{
+ "format": 1,
+ "components": {
+  "ollama": {
+   "version": "0.40.21",
+   "url": "https://github.com/ollama/ollama/releases/download/v0.40.21/ollama-darwin.tgz",
+   "sha256": "f6eb3742fafa6ed9bfe337ddcb8047a4fc369bb75f4eb4097761624e19c012ac",
+   "size": 191122583,
+   "team_id": "3MU9H2V9Y9",
+   "archive": "tgz",
+   "exe": "ollama",
+   "license": "MIT",
+   "note": "Official standalone darwin build, release v0.40.21 (2026-12-04). Checked 2026-12-10: codesign --verify --strict passes; Developer ID Application, Team 3MU9H2V9Y9, hardened runtime, notarized (spctl, primary signature: Notarized Developer ID). Universal x86_64 and arm64. The tgz holds relative symlinks between its dylibs. SPIKE-5 (does it run unchanged from /Library/BoldOS/components as _boldsvc) is not verified."
+  },
+  "mes": {
+   "version": "1.0-461",
+   "url": "/v1/blob/3b0101adc2cc7896b80500c5cd35b7448a4d5609d0ef6c500b2bff061f6138ab",
+   "sha256": "3b0101adc2cc7896b80500c5cd35b7448a4d5609d0ef6c500b2bff061f6138ab",
+   "size": 201473536,
+   "team_id": "2QBT4HF69Q",
+   "archive": "pkg",
+   "exe": "Payload/bin/Mes",
+   "license": "proprietary",
+   "auth": "mes-feed",
+   "channel": {
+    "path": "/v1/component/mes/feed.json",
+    "min_version": "1.0-436",
+    "max_days": 14
+   },
+   "note": "Served only with a per-box feed credential (vault mes-feed); no public URL. The channel is the per-box signed component feed (Team 2QBT4HF69Q, Developer ID Application) that may offer a newer release above this pin."
+  }
+ }
+}

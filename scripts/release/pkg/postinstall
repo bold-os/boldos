@@ -1,0 +1,550 @@
+#!/bin/sh
+# postinstall (docs/history/architecture-v0.1.md section 3). The payload is already on disk when this runs:
+# /Library/BoldOS/releases/<version>/ and /Library/BoldOS/bin/.
+#
+# Fresh machine: role users and the group (a receipt before each), directories, plists (tmp, plutil -lint,
+# cmp, mv), flip `current`, bootstrap helperd then web then supd with an empty registry, state needs_decisions.
+# Every step is one JSON line in install.jsonl (event envelope, src "install").
+# A machine that already runs BoldOS: stage only, record staged.json, and hand the switch to helperd (section 5):
+# a double-clicked pkg calls `boldos update apply`, which takes the same switch engine as a download.
+# A machine that runs BoldOS under the namespace before 2026-12-16 (com.boldos): move it to co.boldos here, as root,
+# with no switch (migrate_namespace below). preinstall refuses that move from helperd's `update apply`.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+if [ -z "${BOLD_TEST_DESTROOT:-}" ] && [ -n "${INSTALL_PKG_SESSION_ID:-}" ]; then BOLD_REAL_INSTALL=1; export BOLD_REAL_INSTALL; fi
+# shellcheck source=lib.sh
+. "$here/lib.sh"
+# shellcheck source=plists.sh
+. "$here/plists.sh"
+guard_write
+
+VERSION=$(cat "$here/VERSION" 2>/dev/null) || die 70 "the pkg has no VERSION file"
+[ -d "$LIB/releases/$VERSION" ] || die 70 "release $VERSION is not in the payload"
+
+# ---------------------------------------------------------------- steps (each runs in a subshell with -e)
+
+stage_release() {
+  mkdir -p "$AS"
+  ms=$(now_ms)
+  printf '{"v":1,"version":"%s","path":"%s/releases/%s","ts":"%s"}\n' \
+    "$VERSION" "$RLIB" "$VERSION" "$(ts_of_ms "$ms")" | write_file "$AS/staged.json" 0644
+}
+
+# The update trust anchor: the pinned Team ID and the feed URL that the release carries (build-pkg writes
+# share/anchor/ from BOLD_TEAM_ID and BOLD_FEED_URL). Written once; a later pkg never replaces a pin.
+install_anchor() {
+  src="$LIB/releases/$VERSION/share/anchor"
+  [ -d "$src" ] || return 0
+  mkd "$LIB/anchor" root wheel 0755
+  for f in team_id feed_url; do
+    [ -f "$src/$f" ] || continue
+    [ -f "$LIB/anchor/$f" ] && continue
+    write_file "$LIB/anchor/$f" 0644 < "$src/$f"
+    setmeta "$LIB/anchor/$f" root wheel 0644
+  done
+}
+
+# helperd's update.apply runs the Installer itself and writes update/installing first: it switches after we exit.
+# Otherwise (a double-click) ask the running helperd now, as root, with this release's CLI. The install never
+# fails here: the release stays staged and `boldos update apply` takes it later.
+handoff_switch() {
+  if [ -f "$AS/update/installing" ]; then
+    ev info "hand-off: helperd runs this install and switches after it" '{"step":"handoff","state":"helperd"}'
+    return 0
+  fi
+  cli="$LIB/releases/$VERSION/bin/boldos"
+  if [ ! -x "$cli" ]; then
+    ev warn "hand-off: no CLI in the release" '{"step":"handoff","state":"skipped"}'
+    return 0
+  fi
+  if "$cli" update apply --json > /dev/null 2>&1; then rc=0; else rc=$?; fi
+  if [ "$rc" -eq 0 ]; then
+    ev info "hand-off: update apply started the switch" '{"step":"handoff","state":"ok"}'
+  else
+    ev warn "hand-off: update apply exit $rc; the release stays staged" "{\"step\":\"handoff\",\"state\":\"staged\",\"code\":$rc}"
+  fi
+}
+
+find_the_owner() {
+  OWNER=""
+  [ -f "$AS/pre-install.json" ] && OWNER=$(rget "$AS/pre-install.json" owner)
+  [ -n "$OWNER" ] && owner_ok "$OWNER" || OWNER=$(find_owner)
+  [ -n "$OWNER" ]
+}
+
+# receipts for every account and group, all written before the first dscl call
+write_account_receipts() {
+  receipt group _boldctl "\"members\":[\"_boldweb\",\"$(jesc "$OWNER")\"]"
+  receipt user _boldsvc "\"home\":\"$RDATA\""
+  receipt user _boldweb "\"home\":\"$RWEB\""
+}
+
+# create_user <name> <real name> <home>: every attribute, the UniqueID last, so an account cut short has no uid and the
+# next run finishes it. An account that has a uid already is checked first (lib.sh account_uid: its receipt, its uid
+# in a BoldOS block, the recorded uid and GeneratedUID, alone on the uid). Only then are its other attributes set
+# again (each `dscl . -create` sets one value). One that is not the account BoldOS recorded is not changed at all:
+# no Password, home, shell or group is written, its receipt stays, and the install goes on (`boldos verify` has the
+# red line). Then a read-back: the name holds the uid, and no other user does.
+MADE=""
+create_user() {
+  if user_exists "$1"; then
+    if ! uid=$(account_uid "$1" "$AS/receipts/user-$1.json"); then
+      echo "boldos-pkg: $1 (uid $(uid_of "$1")) is not the account BoldOS recorded: left unchanged, with its receipt" >&2
+      ev warn "$1 is not the account BoldOS recorded: left unchanged" "{\"step\":\"accounts\",\"state\":\"not_ours\",\"user\":\"$1\"}"
+      return 0
+    fi
+  else
+    uid=$(free_id Users UniqueID) || { echo "no free uid in $ID_MIN-$ID_MAX (or the directory could not be read)" >&2; return 1; }
+    # a receipt left by an account a person deleted by hand: only when dscl says "no such record"
+    if [ "$(rec_state Users "$1")" = absent ]; then forget_id "$AS/receipts/user-$1.json" || return 1; fi
+    dscl . -create "/Users/$1" || return 1
+    MADE="$MADE $1"
+  fi
+  dscl . -create "/Users/$1" UserShell /usr/bin/false &&
+    dscl . -create "/Users/$1" RealName "$2" &&
+    dscl . -create "/Users/$1" PrimaryGroupID "$NOGROUP" &&
+    dscl . -create "/Users/$1" NFSHomeDirectory "$3" &&
+    dscl . -create "/Users/$1" IsHidden 1 &&
+    dscl . -create "/Users/$1" Password '*' &&
+    dscl . -create "/Users/$1" UniqueID "$uid" || return 1
+  [ "$(uid_of "$1")" = "$uid" ] && [ "$(holders Users UniqueID "$uid")" = 1 ] ||
+    { echo "$1 does not read back with uid $uid alone" >&2; return 1; }
+}
+
+# ctl_ours: _boldctl is the group BoldOS recorded (lib.sh group_ok); one that is not is never changed (warned)
+ctl_ours() {
+  group_ok _boldctl "$AS/receipts/group-_boldctl.json" && return 0
+  echo "boldos-pkg: _boldctl (gid $(gid_of _boldctl)) is not the group BoldOS recorded: left unchanged" >&2
+  ev warn "_boldctl is not the group BoldOS recorded: left unchanged" '{"step":"accounts","state":"not_ours","group":"_boldctl"}'
+  return 1
+}
+
+# hide_boldctl: the group hidden (IsHidden 1), as every account BoldOS makes; only the group BoldOS recorded
+hide_boldctl() {
+  group_exists _boldctl || return 0
+  ctl_ours || return 0
+  dscl . -create /Groups/_boldctl IsHidden 1
+}
+
+create_accounts() {
+  if ! group_exists _boldctl; then
+    gid=$(free_id Groups PrimaryGroupID) || { echo "no free gid in $ID_MIN-$ID_MAX (or the directory could not be read)" >&2; return 1; }
+    if [ "$(rec_state Groups _boldctl)" = absent ]; then forget_id "$AS/receipts/group-_boldctl.json" || return 1; fi
+    dscl . -create /Groups/_boldctl &&
+      dscl . -create /Groups/_boldctl RealName "BoldOS control" &&
+      dscl . -create /Groups/_boldctl PrimaryGroupID "$gid" &&
+      dscl . -create /Groups/_boldctl Password '*' || return 1
+    [ "$(gid_of _boldctl)" = "$gid" ] && [ "$(holders Groups PrimaryGroupID "$gid")" = 1 ] ||
+      { echo "_boldctl does not read back with gid $gid alone" >&2; return 1; }
+    MADE="$MADE _boldctl"
+  fi
+  # hidden, as every account BoldOS makes (docs/parts/pkg.md); a group that is not BoldOS's is not changed
+  ctl=0
+  if ctl_ours; then ctl=1; dscl . -create /Groups/_boldctl IsHidden 1 || return 1; fi
+  create_user _boldsvc "BoldOS service" "$RDATA" || return 1
+  create_user _boldweb "BoldOS dashboard" "$RWEB" || return 1
+  # no _boldlog since 2026-12-14 (the owner: fewer hidden users; no job ever ran as it). An older install's _boldlog
+  # keeps its receipt, and uninstall deletes it from that receipt.
+  if [ "$ctl" = 1 ]; then dscl . -merge /Groups/_boldctl GroupMembership _boldweb "$OWNER"; fi
+  # in this step's subshell, where MADE names what this run made
+  record_ids
+}
+
+# record_ids: each account's id and GeneratedUID go into its receipt (lib.sh record_id), so `boldos verify` can say
+# when a macOS update changed an id, gave it to another account, or made the account again. Only an account that is
+# the one BoldOS recorded (lib.sh account_uid, group_ok) gets anything: one that is not is skipped with a warning, and
+# its receipt is not changed. A receipt that holds an id keeps it (a missing id_baseline is backfilled as found). An
+# account this run made is `created`; any other is `found` (an update, the namespace move, or an install over accounts
+# an earlier uninstall left): its id is the one it has now, and verify says so. Exit 1 when a write failed or an
+# account has no well-formed GeneratedUID.
+record_ids() {
+  _rc=0
+  for _u in _boldsvc _boldweb _boldlog; do
+    _f="$AS/receipts/user-$_u.json"
+    [ -f "$_f" ] || continue
+    user_exists "$_u" || continue
+    if ! _id=$(account_uid "$_u" "$_f"); then
+      echo "boldos-pkg: $_u is not the account BoldOS recorded: its receipt is not changed" >&2; continue
+    fi
+    _b=found; case " $MADE " in *" $_u "*) _b=created ;; esac
+    record_id "$_f" uid "$_id" "$(guid_of Users "$_u")" "$_b" || _rc=1
+  done
+  _f="$AS/receipts/group-_boldctl.json"
+  if [ -f "$_f" ] && group_exists _boldctl; then
+    if group_ok _boldctl "$_f"; then
+      _b=found; case " $MADE " in *" _boldctl "*) _b=created ;; esac
+      record_id "$_f" gid "$(gid_of _boldctl)" "$(guid_of Groups _boldctl)" "$_b" || _rc=1
+    else
+      echo "boldos-pkg: _boldctl is not the group BoldOS recorded: its receipt is not changed" >&2
+    fi
+  fi
+  return "$_rc"
+}
+
+# migrate_accounts: what every upgrade path brings an older install's accounts up to: the ids, baselines and
+# GeneratedUIDs in the receipts (record_ids), and _boldctl hidden. Identity-checked, and never fatal (a warning).
+migrate_accounts() {
+  record_ids || ev warn "account ids not recorded" '{"step":"account ids","state":"warn"}'
+  hide_boldctl || ev warn "_boldctl not hidden" '{"step":"account ids","state":"warn"}'
+}
+
+# make_root_dirs: the root supervisor tree's state (docs/parts/supervisor.md, "The root tree") and its empty registry. A sibling
+# of /var/boldos, not inside it: _boldsvc owns /var/boldos and could swap a directory of root's there. The namespace move
+# runs it too: it installs the plists but not the other directories.
+make_root_dirs() {
+  mkd "$AS/registry/root.d" root wheel 0755   # the root tree's fragments; helperd merges them into root.json
+  mkd "$VARR" root wheel 0755
+  mkd "$VARR/logs" root wheel 0755
+  mkd "$VARR/logs/_launchd" root wheel 0755
+  mkd "$VARR/events" root wheel 0755
+  mkd "$VARR/events/sup" root wheel 0755
+  if [ ! -f "$AS/registry/root.json" ]; then
+    printf '{"format":1,"rows":[]}\n' | write_file "$AS/registry/root.json" 0644
+    setmeta "$AS/registry/root.json" root wheel 0644
+  fi
+  # The apps tree (co.boldos.appsupd): the same layout, root's. Empty until an app's rows move to it, each as its
+  # app's own pool user (docs/parts/supervisor.md, "The apps tree").
+  mkd "$AS/registry/apps.d" root wheel 0755
+  mkd "$VARA" root wheel 0755
+  mkd "$VARA/logs" root wheel 0755
+  mkd "$VARA/logs/_launchd" root wheel 0755
+  mkd "$VARA/events" root wheel 0755
+  mkd "$VARA/events/sup" root wheel 0755
+  if [ ! -f "$AS/registry/apps.json" ]; then
+    printf '{"format":1,"rows":[]}\n' | write_file "$AS/registry/apps.json" 0644
+    setmeta "$AS/registry/apps.json" root wheel 0644
+  fi
+}
+
+make_dirs() {
+  receipt payload boldos "\"path\":\"$RLIB\",\"version\":\"$VERSION\""
+  mkdir -p "$AS"; setmeta "$AS" root wheel 0755
+  mkdir -p "$AS/receipts"; setmeta "$AS/receipts" root wheel 0755
+  # the state root: modes from docs/history/architecture-v0.1.md section 12 and docs/history/logging-design.md section 4.1
+  mkd "$AS/config" root wheel 0755
+  mkd "$AS/registry" root wheel 0755
+  mkd "$AS/registry/registry.d" root wheel 0755   # fragments; helperd merges them into registry.json
+  mkd "$AS/modules" root wheel 0755
+  mkd "$AS/logs" root wheel 0755
+  mkd "$AS/lifeboat" root wheel 0755   # the lifeboat's rules, log and status (docs/parts/lifeboat.md)
+  mkd "$AS/plans" root wheel 0700
+  mkd "$AS/approvals" root wheel 0700
+  mkd "$AS/jobs" root wheel 0700
+  mkd "$AS/journal" root wheel 0700
+  mkd "$AS/events" root wheel 0755 logs
+  mkd "$AS/events/helperd" root _boldctl 0750 logs
+  mkd "$AS/data" _boldsvc _boldctl 0755 data
+  mkd "$AS/data/models" _boldsvc _boldctl 0755 data
+  mkd "$AS/data/apps" _boldsvc _boldctl 0755 data
+  mkd "$AS/secrets" _boldsvc _boldctl 0700 data
+  # the data root: the supervisor's home. A kept tree from an earlier uninstall is adopted here (chown by name).
+  mkd "$VARB" _boldsvc _boldctl 0750 data
+  mkd "$VARB/sup" _boldsvc _boldctl 0750 data
+  mkd "$VARB/logs" _boldsvc _boldctl 0750 logs
+  mkd "$VARB/logs/_launchd" _boldsvc _boldctl 0750 logs
+  # the sup stream: the supervisor writes <its --state>/events/sup (bold_proto::paths::SUP_EVENTS, read by boldos events)
+  mkd "$DR$RSUP_STATE/events" _boldsvc _boldctl 0750 logs
+  mkd "$DR$RSUP_STATE/events/sup" _boldsvc _boldctl 0750 logs
+  make_root_dirs
+  # apps (step 7): verified third-party components (root only), and the download dir curl writes as _boldsvc
+  mkd "$LIB/components" root wheel 0755
+  mkd "$VARB/staging" _boldsvc _boldctl 0700
+  mkd "$VARW" _boldweb nogroup 0700
+  # install.jsonl is created by ev(); keep it, it explains the install
+  receipt file install.jsonl "\"path\":\"$RAS/install.jsonl\",\"keep\":\"logs\""
+  : >> "$AS/install.jsonl"
+  setmeta "$AS/install.jsonl" root _boldctl 0640
+}
+
+write_state_files() {
+  ms=$(now_ms); t=$(ts_of_ms "$ms")
+  ouid=$(uid_of "$OWNER")
+  printf '{"v":1,"namespace":"%s","run_as":"role","installer_user":"%s","owner_uid":%s,"version":"%s","ts":"%s"}\n' \
+    "$NAMESPACE" "$(jesc "$OWNER")" "$ouid" "$VERSION" "$t" | write_file "$AS/install.json" 0644
+  setmeta "$AS/install.json" root wheel 0644
+  # install.json names the owner from now on: the headless hint is spent
+  rm -f "$OWNER_FILE"
+  printf '{"format":1,"rows":[]}\n' | write_file "$AS/registry/registry.json" 0644
+  setmeta "$AS/registry/registry.json" root wheel 0644
+}
+
+# The on-box guide for AI agents (share/AGENTS.md in the release), copied to the state directory. A missing source
+# is a warning, not a failed install: the box works without the guide.
+write_agents_md() {
+  src="$LIB/releases/$VERSION/share/AGENTS.md"
+  if [ ! -f "$src" ]; then
+    ev warn "AGENTS.md is not in release $VERSION" '{"step":"agents_md","state":"warn"}'
+    return 0
+  fi
+  receipt file AGENTS.md "\"path\":\"$RAS/AGENTS.md\""
+  write_file "$AS/AGENTS.md" 0644 < "$src"
+  setmeta "$AS/AGENTS.md" root wheel 0644
+}
+
+install_plists() {
+  mkdir -p "$LD"
+  P_OWNER_UID=$(uid_of "$OWNER"); P_WEB_UID=$(uid_of _boldweb); P_CTL_GID=$(gid_of _boldctl)
+  P_SVC_UID=$(uid_of _boldsvc); P_SVC_GID=$NOGROUP
+  for name in $LABELS; do
+    label="$NAMESPACE.$name"
+    receipt plist "$label" "\"path\":\"/Library/LaunchDaemons/$label.plist\""
+    receipt launchd "$label" "\"label\":\"$label\""
+    tmp="$LD/.$label.plist.tmp.$$"
+    "render_$name" > "$tmp"
+    plutil -lint "$tmp" > /dev/null || { rm -f "$tmp"; return 1; }
+    if [ -f "$LD/$label.plist" ] && cmp -s "$tmp" "$LD/$label.plist"; then
+      rm -f "$tmp"
+    else
+      chmod 0644 "$tmp"
+      mv -f "$tmp" "$LD/$label.plist"
+    fi
+    setmeta "$LD/$label.plist" root wheel 0644
+  done
+}
+
+# write_lifeboat_rules: the lifeboat's rules file, dry run, scoped to _boldsvc (docs/history/lifeboat-design-and-experiments.md section 6). The
+# same text as default_rules in crates/bold-helperd/src/lifeboat.rs (its test reads the printf below). An existing file
+# is kept: it may be armed.
+# roles.json names the BoldOS role accounts among the scoped uids (the lifeboat treats them as the likely runaway, and
+# never exempts them by an OS binary's path; docs/parts/lifeboat.md, 2026-12-14). It is written on EVERY install, as the
+# uids may change, and it is its own file: an older lifeboat refuses an unknown key in rules.json, so a rollback
+# would leave the Mac without its lifeboat. Older releases ignore roles.json.
+write_lifeboat_roles() {
+  svc=$(uid_of _boldsvc)
+  [ -n "$svc" ] || return 1
+  r="$AS/lifeboat/roles.json"
+  [ -L "$r" ] && rm -f "$r"
+  printf '{"v":1,"role_uids":[%s]}\n' "$svc" | write_file "$r.new" 0644 && setmeta "$r.new" root wheel 0644 &&
+    mv -f "$r.new" "$r"
+}
+
+# The install may seed the preset before the pkg runs ($AS/preset, install-from-feed.sh --preset). With `personal` (the
+# owner's own Mac) the rules also hold the last-resort tier in dry run and turn the maintenance restarts off: the same
+# text as personal_rules in crates/bold-helperd/src/lifeboat.rs. Only the owner arms them, by a root edit.
+write_lifeboat_rules() {
+  write_lifeboat_roles || return 1
+  f="$AS/lifeboat/rules.json"
+  if [ -f "$f" ] && [ ! -L "$f" ]; then return 0; fi
+  rm -f "$f"
+  if [ -f "$AS/preset" ] && [ ! -L "$AS/preset" ] && [ "$(head -n 1 "$AS/preset")" = personal ]; then
+    printf '{"v":1,"mode":"dry-run","last_resort":"dry-run","maintenance":null,"uids":[%s]}\n' "$svc" | write_file "$f" 0644
+  else
+    printf '{"v":1,"mode":"dry-run","uids":[%s]}\n' "$svc" | write_file "$f" 0644
+  fi
+  setmeta "$f" root wheel 0644
+}
+
+flip_current() {
+  receipt link current "\"path\":\"$RLIB/current\""
+  old=$(readlink "$LIB/current" 2>/dev/null || true)
+  if [ -n "$old" ] && [ "$old" != "releases/$VERSION" ]; then
+    ln -s "$old" "$LIB/previous.new.$$"
+    mv -fh "$LIB/previous.new.$$" "$LIB/previous"
+  fi
+  ln -s "releases/$VERSION" "$LIB/current.new.$$"
+  mv -fh "$LIB/current.new.$$" "$LIB/current"
+}
+
+link_cli() {
+  receipt link boldos "\"path\":\"$RCLI\""
+  mkdir -p "${USRLINK%/*}"
+  ln -sfn "$RLIB/bin/boldos" "$USRLINK"
+}
+
+# install_app: BoldOS.app from the release to /Applications (a receipt first). A copy, not a link: Finder badges a
+# link and Spotlight skips it. Replaced whole on each install or update; a foreign app there is left alone
+# (preinstall refuses it on a fresh install).
+install_app() {
+  src="$LIB/releases/$VERSION/BoldOS.app"
+  if [ ! -d "$src" ]; then
+    ev warn "BoldOS.app is not in release $VERSION" '{"step":"app","state":"warn"}'
+    return 0
+  fi
+  if { [ -e "$APPDIR" ] || [ -L "$APPDIR" ]; } && ! is_our_app "$APPDIR"; then
+    ev warn "/Applications/BoldOS.app is not BoldOS's; left alone" '{"step":"app","state":"warn"}'
+    return 0
+  fi
+  receipt bundle BoldOS.app "\"path\":\"$RAPP\""
+  mkdir -p "$DR/Applications"
+  rm -rf "$APPDIR.new.$$"
+  ditto "$src" "$APPDIR.new.$$"
+  rm -rf "$APPDIR"
+  mv "$APPDIR.new.$$" "$APPDIR"
+  setmeta "$APPDIR" root wheel 0755
+}
+
+bootstrap_all() {
+  for name in $LABELS; do
+    label="$NAMESPACE.$name"
+    if launchctl print "system/$label" > /dev/null 2>&1; then continue; fi
+    launchctl bootstrap system "/Library/LaunchDaemons/$label.plist"
+    if [ "$name" = helperd ] && [ -z "$DR" ]; then   # give helperd up to 20 s to make its root socket
+      i=0
+      while [ "$i" -lt 20 ] && [ ! -S "$SOCKET" ]; do sleep 1; i=$((i + 1)); done
+      [ -S "$SOCKET" ] || ev warn "helperd socket not seen after 20 s" '{"step":"bootstrap","state":"warn"}'
+    fi
+  done
+}
+
+set_needs_decisions() {
+  ms=$(now_ms)
+  # No "version": an update switch never rewrites this file, so it went stale. The release is the one `current`
+  # points at (`boldos status` version). installed_at stays; state_at moves with each state change (helperd's
+  # status_file).
+  _at=$(ts_of_ms "$ms")
+  printf '{"v":1,"state":"needs_decisions","installed_at":"%s","state_at":"%s"}\n' "$_at" "$_at" \
+    | write_file "$AS/status.json" 0644
+  setmeta "$AS/status.json" root wheel 0644
+}
+
+# ---------------------------------------------------------------- the namespace move (com.boldos -> co.boldos)
+# The update switch cannot do it: the old helperd would render and load the plists under the old labels, and the new
+# helperd would look for its daemons under the new ones. So the pkg does it, the way a first install does, keeping
+# every account, directory, setting, app and module receipt. Each step can run again: a run that stops half way is
+# finished by the next one (old_namespace_installed stays true until install.json names the new namespace, last).
+# The services stop for the move (as for an uninstall: boot-out, then the role users' processes by uid) and start
+# again under the new labels. There is no soak and no rollback: the release before the move cannot run under the new
+# labels, so `previous` is removed.
+
+# loaded <domain/label>: only launchctl's 113 ("no such service") means absent (as in uninstall's maybe_loaded). Safe
+# under the steps' set -e: the failing print is not the last command of its list.
+loaded() {
+  launchctl print "$1" > /dev/null 2>&1 && return 0
+  [ $? != 113 ]
+}
+
+# the old daemons, last started first; then what is left of the role users' processes
+stop_old_daemons() {
+  for name in $(rev_labels); do
+    label="$OLD_NAMESPACE.$name"
+    loaded "system/$label" || continue
+    if ! launchctl bootout "system/$label" && loaded "system/$label"; then echo "cannot boot out $label" >&2; return 1; fi
+  done
+  stop_wait=10
+  [ -n "$DR" ] && stop_wait=${BOLD_TEST_STOP_WAIT:-10}
+  for u in _boldsvc _boldweb; do
+    uid=$(role_uid "$u")
+    [ -n "$uid" ] || continue
+    [ -n "$(uid_pids "$uid")" ] || continue
+    stop_uid "$u" "$uid"
+  done
+}
+
+# each app's session agent: boot it out of every login session, give its plist and receipt the new label, load it
+# again where it was loaded
+move_app_agents() {
+  for f in "$AS"/receipts/app-*.json; do
+    [ -f "$f" ] || continue
+    old=$(rget "$f" session_agent)
+    case "$old" in "$OLD_NAMESPACE".app.*) ;; *) continue ;; esac
+    id=${old#"$OLD_NAMESPACE".app.}
+    case "$id" in ''|*/*|.*) continue ;; esac
+    new="$NAMESPACE.app.$id"
+    op="$DR/Library/LaunchAgents/$old.plist"
+    np="$DR/Library/LaunchAgents/$new.plist"
+    was=""
+    for u in $(gui_uids); do
+      loaded "gui/$u/$old" || continue
+      launchctl bootout "gui/$u/$old" || true
+      was="$was $u"
+    done
+    if [ -f "$op" ] && [ ! -L "$op" ]; then
+      cp -p "$op" "$np.tmp.$$"
+      plutil -replace Label -string "$new" "$np.tmp.$$"
+      plutil -lint "$np.tmp.$$" > /dev/null || { rm -f "$np.tmp.$$"; return 1; }
+      mv -f "$np.tmp.$$" "$np"
+      setmeta "$np" root wheel 0644
+      rm -f "$op"
+    fi
+    sed "s/\"session_agent\":\"$old\"/\"session_agent\":\"$new\"/" "$f" | write_file "$f" 0644
+    for u in $was; do [ -f "$np" ] && launchctl bootstrap "gui/$u" "/Library/LaunchAgents/$new.plist" || true; done
+  done
+}
+
+# the old daemon plists, their fire-script copies, the dead-man and survival plists, and their receipts; then the
+# Installer's receipts of the old pkg identifiers (the files stay: only the record goes)
+remove_old_plists() {
+  for c in "$LD/$OLD_NAMESPACE".*.plist "$LD/$OLD_NAMESPACE".*.plist.cur "$LD/$OLD_NAMESPACE".*.plist.dm; do
+    [ -f "$c" ] && [ ! -L "$c" ] && rm -f "$c"
+  done
+  for name in $LABELS $HELPER_JOBS; do
+    rm -f "$AS/receipts/plist-$(slug "$OLD_NAMESPACE.$name").json" "$AS/receipts/launchd-$(slug "$OLD_NAMESPACE.$name").json"
+  done
+  for id in $(pkgutil --pkgs 2>/dev/null | grep -E "$OLD_PKG_ID_RE"); do pkgutil --forget "$id" > /dev/null; done
+}
+
+# the release before the move runs only under the old labels: no rollback to it
+drop_previous() {
+  [ -L "$LIB/previous" ] && rm -f "$LIB/previous"
+  return 0
+}
+
+# last: install.json names the new namespace
+mark_namespace() {
+  sed "s/\"namespace\":\"$OLD_NAMESPACE\"/\"namespace\":\"$NAMESPACE\"/" "$AS/install.json" | write_file "$AS/install.json" 0644
+  setmeta "$AS/install.json" root wheel 0644
+  [ "$(rget "$AS/install.json" namespace)" = "$NAMESPACE" ]
+}
+
+migrate_namespace() {
+  ev info "postinstall: move $OLD_NAMESPACE to $NAMESPACE, $VERSION" "{\"step\":\"namespace\",\"state\":\"begin\",\"version\":\"$VERSION\"}"
+  OWNER=$(rget "$AS/install.json" installer_user)
+  [ -n "$OWNER" ] && owner_ok "$OWNER" || find_the_owner || { ev error "no install owner" '{"step":"owner","state":"failed"}'; die 1 "no install owner found"; }
+  step "stop the $OLD_NAMESPACE daemons" stop_old_daemons
+  step "move the apps' session agents" move_app_agents
+  step "remove the $OLD_NAMESPACE plists and pkg receipts" remove_old_plists
+  step "update anchor" install_anchor
+  step "lifeboat rules (kept, or dry run)" write_lifeboat_rules
+  step "root supervisor folders" make_root_dirs
+  step "launchd plists" install_plists
+  step "flip current" flip_current
+  step "drop previous (the old namespace)" drop_previous
+  step "link /usr/local/bin/boldos" link_cli
+  step "BoldOS.app in /Applications" install_app
+  step "bootstrap the daemons ($LABELS)" bootstrap_all
+  step "install.json names $NAMESPACE" mark_namespace
+  ev info "postinstall: moved to $NAMESPACE" '{"step":"namespace","state":"done"}'
+}
+
+# ---------------------------------------------------------------- the run
+
+if is_complete_install && old_namespace_installed; then
+  # the ids first: the move exits at its end, and an install this old has none recorded
+  migrate_accounts
+  migrate_namespace
+  exit 0
+fi
+
+if is_complete_install; then
+  # roles.json first: a staged release can be applied later without this script (review round 7, 2026-12-14), so the
+  # migration must not wait until after staging. A Mac from before the lifeboat has no $AS/lifeboat yet (helperd makes
+  # it and rules.json, never roles.json; round 6): make it the way a fresh install does. Not fatal.
+  { mkd "$AS/lifeboat" root wheel 0755 && write_lifeboat_roles; } ||
+    ev warn "lifeboat roles.json not written" '{"step":"lifeboat roles","state":"warn"}'
+  migrate_accounts
+  step "stage release $VERSION" stage_release
+  step "update anchor" install_anchor
+  step "BoldOS.app in /Applications" install_app
+  step "hand the switch to helperd" handoff_switch
+  exit 0
+fi
+
+mkdir -p "$AS"
+ev info "postinstall: begin $VERSION" "{\"step\":\"postinstall\",\"state\":\"begin\",\"version\":\"$VERSION\"}"
+find_the_owner || { ev error "no install owner" '{"step":"owner","state":"failed"}'; die 1 "no install owner found"; }
+ev info "install owner found" '{"step":"owner","state":"ok"}'
+step "receipts for accounts" write_account_receipts
+step "role users and group, their ids in the receipts" create_accounts
+step "directories and modes" make_dirs
+step "install.json and empty registry" write_state_files
+step "AGENTS.md for agents" write_agents_md
+step "update anchor" install_anchor
+step "lifeboat rules (dry run)" write_lifeboat_rules
+step "launchd plists" install_plists
+step "flip current" flip_current
+step "link /usr/local/bin/boldos" link_cli
+step "BoldOS.app in /Applications" install_app
+step "bootstrap the daemons ($LABELS)" bootstrap_all
+step "state needs_decisions" set_needs_decisions
+ev info "postinstall: done, state needs_decisions" '{"step":"postinstall","state":"done"}'
+exit 0

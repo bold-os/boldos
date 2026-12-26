@@ -1,0 +1,23 @@
+{
+  "format": "boldos.feed/1",
+  "channel": "stable",
+  "generated_at": 1797724800,
+  "expires_at": 1800316800,
+  "releases": [
+    {
+      "version": "0.2.0",
+      "url": "https://github.com/OWNER/BoldOS/releases/download/v0.2.0/BoldOS-0.2.0.pkg",
+      "sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+      "size": 2310144,
+      "published": "2026-12-20T00:00:00.000Z",
+      "notes": "https://github.com/OWNER/BoldOS/releases/tag/v0.2.0"
+    },
+    {
+      "version": "0.1.1",
+      "url": "https://github.com/OWNER/BoldOS/releases/download/v0.1.1/BoldOS-0.1.1.pkg",
+      "sha256": "fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9",
+      "size": 2297856,
+      "published": "2026-12-12T00:00:00.000Z"
+    }
+  ]
+}

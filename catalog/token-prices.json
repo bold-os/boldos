@@ -1,0 +1,27 @@
+{
+ "format": 1,
+ "date": "2026-12-24",
+ "unit": "USD per million tokens",
+ "source": "Anthropic list prices (first-party API). A cache write costs 1.25x the input price (5 minutes) or 2x (1 hour). Checked against Claude Code's own cost figures on the owner's Mac (docs/parts/tokens.md).",
+ "note": "An exact model id only, after a trailing -YYYYMMDD date and a [..] suffix are removed. A model that is not here has no price: its cost is unknown, never $0. No other provider is priced in v1.",
+ "models": {
+  "claude-opus-5-6":   {"in": 4,    "out": 20,   "cw5": 5,     "cw1": 8,    "cr": 0.2},
+  "claude-opus-5-5":   {"in": 4,    "out": 20,   "cw5": 5,     "cw1": 8,    "cr": 0.2},
+  "claude-opus-5":     {"in": 5,    "out": 25,   "cw5": 6.25,  "cw1": 10,   "cr": 0.5},
+  "claude-opus-4-8":   {"in": 5,    "out": 25,   "cw5": 6.25,  "cw1": 10,   "cr": 0.5},
+  "claude-opus-4-7":   {"in": 5,    "out": 25,   "cw5": 6.25,  "cw1": 10,   "cr": 0.5},
+  "claude-opus-4-6":   {"in": 5,    "out": 25,   "cw5": 6.25,  "cw1": 10,   "cr": 0.5},
+  "claude-opus-4-5":   {"in": 5,    "out": 25,   "cw5": 6.25,  "cw1": 10,   "cr": 0.5},
+  "claude-opus-4-1":   {"in": 15,   "out": 75,   "cw5": 18.75, "cw1": 30,   "cr": 1.5},
+  "claude-fable-5-2":  {"in": 8,    "out": 40,   "cw5": 10,    "cw1": 16,   "cr": 0.2},
+  "claude-fable-5":    {"in": 10,   "out": 50,   "cw5": 12.5,  "cw1": 20,   "cr": 1},
+  "claude-sonnet-5-6": {"in": 2,    "out": 10,   "cw5": 2.5,   "cw1": 4,    "cr": 0.1},
+  "claude-sonnet-5-5": {"in": 2,    "out": 10,   "cw5": 2.5,   "cw1": 4,    "cr": 0.1},
+  "claude-sonnet-5":   {"in": 2,    "out": 10,   "cw5": 2.5,   "cw1": 4,    "cr": 0.2},
+  "claude-sonnet-4-6": {"in": 3,    "out": 15,   "cw5": 3.75,  "cw1": 6,    "cr": 0.3},
+  "claude-sonnet-4-5": {"in": 3,    "out": 15,   "cw5": 3.75,  "cw1": 6,    "cr": 0.3},
+  "claude-haiku-5-5":  {"in": 0.1,  "out": 0.5,  "cw5": 0.125, "cw1": 0.2,  "cr": 0.01,
+                        "above": {"tokens": 100000, "in": 0.5, "out": 2.5, "cw5": 0.625, "cw1": 1, "cr": 0.05}},
+  "claude-haiku-4-5":  {"in": 1,    "out": 5,    "cw5": 1.25,  "cw1": 2,    "cr": 0.1}
+ }
+}

@@ -1,0 +1,7 @@
+# The one Rust toolchain for this repository. rustup reads this file for every cargo and rustc run under the
+# checkout, so a new stable release cannot bring new clippy lints into the gate by itself.
+# To bump it: one planned commit that raises `channel` and fixes the new lints in the same lane
+# (docs/rust-quality.md, "The gate").
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]

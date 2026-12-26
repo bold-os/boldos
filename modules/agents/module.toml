@@ -1,0 +1,19 @@
+name = "agents"
+summary = "Detect the owner's agent tools (Claude Code, Codex, agent-deck, simslim) and an Ollama the owner installed: present or absent, where, and running. It never installs, updates, pins or configures them, and never reads their settings, keys or transcripts."
+presets = ["server", "shared", "personal"]
+platforms = ["macos"]
+chassis = ["desktop", "laptop"]
+changes = "none"                 # no OS setting changes: Tier 1
+lockout_risk = false
+verify_only = true                # these tools update themselves; BoldOS watches them (the needs list says "yours")
+guidance = ["agents: nothing would change. It detects Claude Code, Codex, agent-deck and an Ollama the owner installed."]
+
+[grants]
+root = false       # file existence and ps, as the owner with HOME
+
+[footprint]
+files = []
+plists = []
+
+[commands]
+verify = "verify.sh"

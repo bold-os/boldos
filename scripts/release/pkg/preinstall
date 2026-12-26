@@ -1,0 +1,105 @@
+#!/bin/sh
+# preinstall (docs/history/architecture-v0.1.md section 3): refuse first, change nothing on refusal.
+# Then write pre-install.json once. Exit 0 = go on. Exit 1 = a refusal, with the reasons on stderr.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+# The Installer sets INSTALL_PKG_SESSION_ID. Only then (and only on the real root) is the real run allowed.
+if [ -z "${BOLD_TEST_DESTROOT:-}" ] && [ -n "${INSTALL_PKG_SESSION_ID:-}" ]; then BOLD_REAL_INSTALL=1; export BOLD_REAL_INSTALL; fi
+# shellcheck source=lib.sh
+. "$here/lib.sh"
+guard_write
+# $3 is the target volume. BoldOS installs on the boot volume only.
+if [ -z "$DR" ] && [ "${3:-/}" != "/" ]; then die 1 "refused: the target volume is '$3'. BoldOS installs on the startup disk only."; fi
+
+fail=0
+refuse() { echo "boldos-pkg: refused: $1" >&2; fail=1; }
+
+# 1. Apple silicon and the macOS floor.
+[ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ] || refuse "this Mac is not Apple silicon"
+os=$(sw_vers -productVersion 2>/dev/null || echo 0)
+major=${os%%.*}
+case "$major" in ''|*[!0-9]*) major=0 ;; esac
+[ "$major" -ge "$MIN_MACOS_MAJOR" ] || refuse "macOS $os is older than the floor, macOS $MIN_MACOS_MAJOR"
+
+# 2. Free disk above the floor.
+target=${DR:-/}
+free_kb=$(df -k "$target" 2>/dev/null | awk 'NR==2{print $4}')
+case "$free_kb" in ''|*[!0-9]*) free_kb=0 ;; esac
+[ "$free_kb" -ge "$MIN_FREE_KB" ] || refuse "free disk is $((free_kb / 1048576)) GiB, the floor is $((MIN_FREE_KB / 1048576)) GiB"
+
+# 3. No foreign file at /usr/local/bin/boldos.
+if [ -e "$USRLINK" ] || [ -L "$USRLINK" ]; then
+  [ "$(readlink "$USRLINK" 2>/dev/null)" = "$RLIB/bin/boldos" ] || refuse "/usr/local/bin/boldos exists and is not BoldOS's"
+fi
+
+# 3b. No foreign app at /Applications/BoldOS.app (postinstall would replace it).
+if [ -e "$APPDIR" ] || [ -L "$APPDIR" ]; then
+  is_our_app "$APPDIR" || refuse "/Applications/BoldOS.app exists and is not BoldOS's"
+fi
+
+# 4. No loaded co.boldos.* (or, from before 2026-12-16, com.boldos.*) label without a BoldOS receipt. The lifeboat is the one exception: an update (helperd,
+# not this script) creates its plist on a box installed before 0.1.17, and helperd before 0.1.21 wrote no receipt for
+# it, which made every later update refuse here (the test Mac, 2026-12-12, 0.1.19 -> 0.1.20). It counts as ours when its
+# plist is a regular file whose program is BoldOS's own launcher.
+ours_lifeboat() {
+  _prog="$RLIB/bin/bold-lifeboat"
+  case "$1" in
+    "$NAMESPACE.lifeboat"|"$OLD_NAMESPACE.lifeboat") ;;
+    # the battery module's own root daemon, before the root supervisor tree (2026-12-18): postinstall removes it
+    "$NAMESPACE.battery") _prog="$RLIB/bin/boldos" ;;
+    *) return 1 ;;
+  esac
+  _pl="$LD/$1.plist"
+  [ -f "$_pl" ] && [ ! -L "$_pl" ] || return 1
+  [ "$(plutil -extract ProgramArguments.0 raw -o - "$_pl" 2>/dev/null)" = "$_prog" ]
+}
+for label in $(launchctl list 2>/dev/null | awk -v p="^$NAMESPACE\\\\." -v o="^$OLD_NAMESPACE\\\\." '$3 ~ p || $3 ~ o {print $3}'); do
+  [ -f "$AS/receipts/launchd-$(slug "$label").json" ] || ours_lifeboat "$label" ||
+    refuse "launchd job $label is loaded and BoldOS has no receipt for it"
+done
+
+# 5. No existing BoldOS with an open journal (a change is in flight).
+for j in "$AS"/journal/*.jsonl; do
+  [ -f "$j" ] || continue
+  grep -Eq '"step": ?"(commit|rolled_back)"' "$j" || refuse "an open journal exists ($(basename "$j")): a change is in flight"
+done
+
+# 6. A role name that exists without our receipt is somebody else's account.
+# _boldlog is no longer made (2026-12-14), so an account of that name does not block an install.
+for u in _boldsvc _boldweb; do
+  if user_exists "$u" && [ ! -f "$AS/receipts/user-$u.json" ]; then refuse "user $u exists and BoldOS has no receipt for it"; fi
+done
+if group_exists _boldctl && [ ! -f "$AS/receipts/group-_boldctl.json" ]; then refuse "group _boldctl exists and BoldOS has no receipt for it"; fi
+
+# 6b. A Mac on the namespace before 2026-12-16 (com.boldos) is moved by postinstall (migrate_namespace), which needs
+# the Installer run by a person or a host, never helperd's `update apply`: the running helperd would boot itself out
+# half way, and a switch done by the old helperd would start the new release under the old labels. helperd writes
+# update/installing before it runs the Installer. Nothing else may be in flight: a dead-man or a survival job of the
+# old namespace would act on labels that are gone.
+if old_namespace_installed; then
+  if [ -f "$AS/update/installing" ]; then
+    refuse "this release moves BoldOS from the launchd names $OLD_NAMESPACE.* to $NAMESPACE.*, and boldos update apply cannot make that move. Open the new pkg on the Mac (or run: sudo installer -pkg <the pkg> -target /) to install it"
+  fi
+  for l in $HELPER_JOBS; do
+    if [ -f "$LD/$OLD_NAMESPACE.$l.plist" ] || launchctl print "system/$OLD_NAMESPACE.$l" > /dev/null 2>&1; then
+      refuse "$OLD_NAMESPACE.$l is armed: an update, a settings change or a survival run is in flight. Let it end (boldos status), then install again"
+    fi
+  done
+fi
+
+# 7. An install owner must be findable (the group _boldctl needs one).
+owner=$(find_owner) || { refuse "no install owner found (no non-root user above the installer). On a headless Mac, name the owner first: sudo sh -c 'mkdir -p \"/Library/Application Support/BoldOS\" && echo <user> > \"/Library/Application Support/BoldOS/install-owner\"'"; owner=""; }
+
+[ "$fail" = 0 ] || { echo "boldos-pkg: nothing was changed." >&2; exit 1; }
+
+# Passed. Write pre-install.json once: the first one is the record of the machine before BoldOS.
+mkdir -p "$AS"
+if [ ! -f "$AS/pre-install.json" ]; then
+  ms=$(now_ms)
+  upgrade=false; is_complete_install && upgrade=true
+  printf '{"v":1,"ts":"%s","macos":"%s","arch":"arm64","free_kb":%s,"owner":"%s","upgrade":%s,"previous_version":"%s"}\n' \
+    "$(ts_of_ms "$ms")" "$(jesc "$os")" "$free_kb" "$(jesc "$owner")" "$upgrade" "$(jesc "$(installed_version || true)")" \
+    | write_file "$AS/pre-install.json" 0644
+fi
+ev info "preinstall: checks passed" "{\"step\":\"preinstall\",\"state\":\"ok\",\"macos\":\"$(jesc "$os")\"}"
+exit 0

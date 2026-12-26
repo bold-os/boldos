@@ -1,0 +1,1 @@
+{"v":1,"id":"fixture","exit":0,"envelope":{"ok":true,"action":"logs","changed":false,"job":null,"plan":null,"checks":[],"next":[],"ask_user":null,"error":null,"suggestion":null,"data":{"row":"demo","lines":["first","second"],"count":2,"truncated":true,"untrusted":true}}}

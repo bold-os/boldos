@@ -1,0 +1,19 @@
+name = "vm"
+summary = "Reports the Linux VM engines on this Mac (OrbStack, Colima): the cores and memory each may use, and a saved setting that waits for a restart. It changes nothing."
+presets = ["server", "shared", "personal"]
+platforms = ["macos"]
+chassis = ["desktop", "laptop"]
+changes = "none"                 # a new limit stops every container, so the owner sets it
+lockout_risk = false
+verify_only = true
+guidance = ["vm: nothing to change. boldos vm shows what OrbStack and Colima may use."]
+
+[grants]
+root = false                     # the settings are the owner's files
+
+[footprint]
+files = []
+plists = []
+
+[commands]
+verify = "verify.sh"

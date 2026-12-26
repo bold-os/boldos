@@ -1,0 +1,1 @@
+{"name":"name","category":"fixture","summary":"Fixture module name: takes --name from the answers","presets":["server","shared"],"platforms":["macos","linux"],"changes":"none","lockout_risk":false,"commands":{"apply":"apply.sh","verify":"verify.sh","repair":"apply.sh","remove":"remove.sh"},"grants":{"root":true}}

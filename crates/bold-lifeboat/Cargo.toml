@@ -1,0 +1,32 @@
+[package]
+name = "bold-lifeboat"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "BoldOS lifeboat: a last-resort root memory and disk killer (docs/parts/lifeboat.md)"
+license = "AGPL-3.0-only"
+
+# std, bold-sys (the audited system calls, shared with the supervisor) and bold-proto (json, quiet printers).
+# No third-party crate of its own.
+[dependencies]
+bold-sys = { path = "../bold-sys" }
+# The rules parser, the swap reserve and two constants it shares with bold-helperd (re-exported at the old paths).
+bold-lifeboat-contract = { path = "../bold-lifeboat-contract" }
+bold-proto = { path = "../bold-proto" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# A print macro panics when the write fails (a full disk, a closed pipe). Use bold_proto::quiet. The kill path
+# also denies unwrap, expect, panic and indexing (src/lib.rs).
+[lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"
+
+[lib]
+name = "bold_lifeboat"
+path = "src/lib.rs"
+
+[[bin]]
+name = "bold-lifeboat"
+path = "src/main.rs"

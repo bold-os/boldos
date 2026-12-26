@@ -1,0 +1,82 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:boldos:schema:feed",
+ "title": "The public update feed.json, signed with Developer ID in feed.json.sig (docs/parts/update.md); each pkg is also checked",
+ "type": "object",
+ "properties": {
+  "format": {
+   "type": "string",
+   "enum": [
+    "boldos.feed/1"
+   ],
+   "description": "The feed format."
+  },
+  "channel": {
+   "type": "string",
+   "enum": [
+    "stable",
+    "beta"
+   ],
+   "description": "The channel this feed serves."
+  },
+  "generated_at": {
+   "type": "integer",
+   "description": "When the feed was signed, unix seconds. A feed older than the last one accepted is refused."
+  },
+  "expires_at": {
+   "type": "integer",
+   "description": "When the feed expires, unix seconds; at most 90 days after generated_at. An expired feed is refused."
+  },
+  "releases": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$",
+      "description": "MAJOR.MINOR.PATCH; also the release dir name."
+     },
+     "url": {
+      "type": "string",
+      "pattern": "^https://",
+      "description": "The signed pkg (https only; a GitHub Releases asset is fine)."
+     },
+     "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 of the pkg."
+     },
+     "size": {
+      "type": "integer",
+      "description": "Bytes of the pkg, 1 to 536870912."
+     },
+     "published": {
+      "type": "string",
+      "description": "When it was published (shown only)."
+     },
+     "notes": {
+      "type": "string",
+      "description": "What the release changes, as plain text: `boldos update` and the dashboard show it before the release is applied. A Mac drops control characters and escape sequences and keeps 16 KiB."
+     }
+    },
+    "required": [
+     "version",
+     "url",
+     "sha256",
+     "size"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Each offered release. helperd takes the highest above the installed one that is not marked bad."
+  }
+ },
+ "required": [
+  "format",
+  "channel",
+  "generated_at",
+  "expires_at",
+  "releases"
+ ],
+ "additionalProperties": false
+}

@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "rows": [
+    {
+      "id": "net",
+      "kind": "server",
+      "managed": "sup",
+      "expect": "up",
+      "run": ["/Library/BoldOS/bin/boldos", "net", "run"],
+      "priority": "control",
+      "stopGraceS": 20,
+      "rssCapMb": 64,
+      "writeBudgetGbDay": 1
+    }
+  ]
+}

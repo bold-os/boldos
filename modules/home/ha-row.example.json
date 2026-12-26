@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "rows": [
+    {
+      "id": "homeassistant",
+      "kind": "server",
+      "managed": "sup",
+      "expect": "up",
+      "port": 8123,
+      "run": ["/usr/local/bin/docker", "run", "--rm", "--name", "boldos-homeassistant", "-p", "127.0.0.1:8123:8123", "-v", "/path/to/ha-config:/config", "ghcr.io/home-assistant/home-assistant:stable"],
+      "ready": { "port": 8123, "http": "/manifest.json", "timeoutS": 180 },
+      "health": { "port": 8123, "http": "/manifest.json" },
+      "priority": "background",
+      "rssCapMb": 2048,
+      "stopGraceS": 30
+    }
+  ]
+}

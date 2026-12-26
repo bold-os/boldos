@@ -1,0 +1,143 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:boldos:schema:event",
+ "title": "bold.event/1: one event, one JSON line",
+ "type": "object",
+ "properties": {
+  "v": {
+   "type": "integer",
+   "const": 1,
+   "description": "Schema major. A minor change only adds fields."
+  },
+  "ts": {
+   "type": "string",
+   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+   "description": "When it happened. UTC, ms, trailing Z."
+  },
+  "obs": {
+   "type": "string",
+   "description": "When BoldOS read it, if over 1 s after ts."
+  },
+  "mono": {
+   "type": "integer",
+   "description": "Milliseconds on the boot's monotonic clock."
+  },
+  "mono_est": {
+   "type": "boolean",
+   "description": "True when mono was derived."
+  },
+  "boot": {
+   "type": "string",
+   "description": "kern.bootsessionuuid."
+  },
+  "src": {
+   "type": "string",
+   "enum": [
+    "helperd",
+    "sup",
+    "finish",
+    "obs",
+    "col.reports",
+    "col.oslog",
+    "user",
+    "install"
+   ],
+   "description": "The writer stream."
+  },
+  "seq": {
+   "type": "integer",
+   "description": "Per-stream counter. A gap means loss."
+  },
+  "pid": {
+   "type": "integer",
+   "description": "The writer's pid."
+  },
+  "id": {
+   "type": "string",
+   "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){1,2}$",
+   "description": "Closed registry id, shape domain.object[.verb]."
+  },
+  "sev": {
+   "type": "string",
+   "enum": [
+    "debug",
+    "info",
+    "warn",
+    "error",
+    "fatal"
+   ],
+   "description": "Severity."
+  },
+  "msg": {
+   "type": "string",
+   "description": "One line, at most 256 bytes."
+  },
+  "row": {
+   "type": "string",
+   "description": "Supervisor row id."
+  },
+  "txn": {
+   "type": "string",
+   "description": "Transaction id, t-<UTC compact>-<verb>-<4 hex>."
+  },
+  "data": {
+   "type": "object",
+   "description": "Only the keys the id declares, at most 4 KB."
+  },
+  "err": {
+   "type": "object",
+   "properties": {
+    "code": {
+     "type": "string",
+     "description": "Error code."
+    },
+    "msg": {
+     "type": "string",
+     "description": "Error text."
+    }
+   },
+   "required": [
+    "code",
+    "msg"
+   ],
+   "additionalProperties": true,
+   "description": "Error code and text."
+  },
+  "ref": {
+   "type": "object",
+   "description": "Pointer to raw evidence."
+  },
+  "dur_ms": {
+   "type": "integer",
+   "description": "Duration of a long operation."
+  },
+  "corrects": {
+   "type": "string",
+   "description": "Cursor of an earlier event this one corrects."
+  },
+  "untrusted": {
+   "type": "boolean",
+   "description": "True when msg or data hold text from outside BoldOS code."
+  },
+  "trunc": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "Fields that were cut."
+  }
+ },
+ "required": [
+  "v",
+  "ts",
+  "mono",
+  "boot",
+  "src",
+  "seq",
+  "pid",
+  "id",
+  "sev",
+  "msg"
+ ],
+ "additionalProperties": true
+}

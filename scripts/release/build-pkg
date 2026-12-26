@@ -1,0 +1,340 @@
+#!/bin/sh
+# scripts/release/build-pkg: build the BoldOS installer pkg (docs/history/architecture-v0.1.md section 3).
+#
+#   scripts/release/build-pkg            -> dist/BoldOS-<version>-unsigned.pkg
+#
+# Steps: cargo release build (offline, locked, one job by default), swift build of bold-mdexclude and bold-power (offline: the package
+# has no dependency), stage the payload under dist/work,
+# compile the module manifests to JSON, build the vendored s6 (skipped with BOLD_SKIP_S6=1), pkgbuild the
+# component, productbuild the product with Distribution, Welcome and Conclusion panes. Nothing is installed.
+#
+# Environment:
+#   BOLD_VERSION        override the version (default: the boldos-cli crate version)
+#   BOLD_SKIP_S6=1      do not build or ship the s6 binaries (a pkg without them cannot run a workload)
+#   BOLD_BUILD_PREOWNED=1  build preowned from its pinned source into libexec/preowned (default: off; see build-preowned)
+#   CARGO_BUILD_JOBS      default 1: the box is loaded
+#   CARGO_TARGET_DIR      where cargo builds (default: target); the binaries are copied from <it>/release. Swift
+#                         builds bold-mdexclude in <it>/swift/mdexclude (the same folder gives the same binary)
+#   BOLD_REQUIRE_NODE=1 fail when node is missing (the dashboard script check, scripts/web-ui.sh)
+#   BOLD_TEAM_ID        the Team ID update.apply pins (10 chars; the Developer ID Installer team)
+#   BOLD_FEED_URL       the public feed.json (https; a GitHub Releases asset works: docs/contract.md "Update")
+#                       The feed is signed with the same Developer ID Application identity (scripts/release/sign-feed).
+#   BOLD_DRILL_BROKEN_WEB=1  a ROLLBACK DRILL release: bold-web is a script that exits 78, so the update's health
+#                         check goes red and the switch must flip back and mark this version bad. Never publish it.
+#   BOLD_DRILL_S6=1     an S6-CHANGE DRILL release: libexec/s6/bin gets one extra binary (a copy of s6-svstat
+#                         named s6-drill-marker), so the switch sees an s6 change and takes the clean supd
+#                         restart. With BOLD_DRILL_BROKEN_WEB=1 the rollback crosses the s6 change. Never publish it.
+#   Signing (all optional; without them the pkg is built unsigned, loudly; scripts/release/signing.sh):
+#     BOLD_SIGN_P12       Developer ID Application .p12 (password in BOLD_SIGN_P12_PASS or <name>.pass)
+#     BOLD_INSTALLER_P12  Developer ID Installer .p12   (password in BOLD_INSTALLER_P12_PASS or <name>.pass)
+#       Both are imported into a throwaway keychain that is deleted on exit; the user's keychain search
+#       list is saved and restored. Or name identities already in a keychain: BOLD_SIGN_APP, BOLD_SIGN_INSTALLER.
+#     Notarization (needs an installer identity): BOLD_NOTARY_PROFILE (a notarytool keychain profile), or an
+#       App Store Connect API key: BOLD_NOTARY_KEY (the .p8), BOLD_NOTARY_KEY_ID, BOLD_NOTARY_ISSUER.
+set -eu
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$ROOT"
+export PATH="$HOME/.cargo/bin:$PATH"
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}"
+PKGDIR="$ROOT/scripts/release/pkg"
+DIST="$ROOT/dist"
+WORK="$DIST/work"
+. "$PKGDIR/names.sh"   # NAMESPACE and the other names (crates/bold-proto/src/paths.rs is the Rust side)
+VERSION="${BOLD_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' crates/boldos-cli/Cargo.toml | head -n 1)}"
+[ -n "$VERSION" ] || { echo "build-pkg: no version" >&2; exit 1; }
+# One package identifier PER VERSION. With one shared identifier the Installer treats a newer pkg as an upgrade
+# of the same package and deletes the old receipt's files that the new BOM lacks, which is the whole of
+# releases/<old>/ (the running release). Distinct identifiers are unrelated packages to the Installer: it only
+# overwrites the files they share (the /Library/BoldOS/bin launchers) and never removes releases/<old>/.
+# uninstall forgets every identifier (docs/history/architecture-v0.1.md section 3).
+PKG_ID="$NAMESPACE.release.$VERSION"
+
+# fill <template>: the template with every @NAME@ placeholder filled from names.sh and this build. A placeholder left
+# over fails the build (crates/bold-helperd/tests/paths.rs checks that each template uses only these).
+fill() {
+  _out=$(sed -e "s#@NAMESPACE@#$NAMESPACE#g" -e "s#@VERSION@#$VERSION#g" -e "s#@PKG_ID@#$PKG_ID#g" \
+    -e "s#@MIN_MACOS@#$MIN_MACOS_MAJOR#g" -e "s#@MIN_FREE_GIB@#$MIN_FREE_GIB#g" -e "s#@PORT@#$PORT#g" "$1") || return 1
+  if printf '%s\n' "$_out" | grep -q '@[A-Z_]*@'; then echo "build-pkg: $1 has a placeholder build-pkg does not fill" >&2; return 1; fi
+  printf '%s\n' "$_out"
+}
+
+echo "build-pkg: version $VERSION"
+rm -rf "$WORK"
+mkdir -p "$WORK" "$DIST"
+
+# The dashboard page script is compiled at release time; bold-web embeds the committed output. Fail on drift.
+# Set BOLD_REQUIRE_NODE=1 on a release machine so a missing node cannot skip the check.
+echo "build-pkg: dashboard page script"
+sh "$ROOT/scripts/web-ui.sh" check
+
+echo "build-pkg: cargo build --release (jobs=$CARGO_BUILD_JOBS)"
+# BOLD_BUILD_VERSION: bold-helperd reads it at build time (option_env!), so status.binary_version is this release's
+# version, not the crates' 0.1.0. Cargo rebuilds a crate when a variable it reads this way changes.
+# The same commit gives the same bytes in every folder, so an update restarts only what changed. The remap: a panic
+# message names its source file, and without it that is this checkout's full path. -S (here and for Swift below): the
+# linker keeps no paths of the object files; their length went into each program's build ID (LC_UUID).
+BOLD_BUILD_VERSION="$VERSION" cargo build --release --config "build.rustflags=['--remap-path-prefix=$ROOT=/boldos','-Clink-arg=-Wl,-S']" --offline --locked -p boldos -p boldos-cli -p bold-helperd -p bold-web -p bold-canary -p boldos-app -p bold-launch -p bold-lifeboat -p bold-cpu
+# Cargo's output folder: CARGO_TARGET_DIR when set (relative to the repo, as cargo reads it here), else target.
+TGT="${CARGO_TARGET_DIR:-target}/release"
+
+# bold-mdexclude (vendor/mdexclude, VENDOR.md): bold-helperd runs it as root for spotlight.exclude and include. It
+# calls the private CoreServices functions System Settings uses for Spotlight's exclusion list. Swift, from the
+# toolchain on this Mac; the package has no dependency, so the build needs no network.
+echo "build-pkg: swift build bold-mdexclude"
+SWIFT_OUT="${CARGO_TARGET_DIR:-target}/swift/mdexclude"
+swift build -c release --package-path vendor/mdexclude --scratch-path "$SWIFT_OUT" -Xlinker -S > "$WORK/mdexclude.log" 2>&1 \
+  || { cat "$WORK/mdexclude.log" >&2; echo "build-pkg: swift build of vendor/mdexclude failed" >&2; exit 1; }
+
+# bold-power (tools/bold-power, docs/parts/energy.md): BoldOS's own reader of the watts this Mac draws. No root.
+echo "build-pkg: swift build bold-power"
+POWER_OUT="${CARGO_TARGET_DIR:-target}/swift/bold-power"
+swift build -c release --package-path tools/bold-power --scratch-path "$POWER_OUT" -Xlinker -S > "$WORK/bold-power.log" 2>&1 \
+  || { cat "$WORK/bold-power.log" >&2; echo "build-pkg: swift build of tools/bold-power failed" >&2; exit 1; }
+
+# bold-prompt (tools/bold-prompt, docs/parts/tcc.md "The screen"): the prompts on the screen, and the press of one
+# named button. It runs as the owner, as a launchd job of its own; it holds its own Accessibility grant.
+echo "build-pkg: swift build bold-prompt"
+PROMPT_OUT="${CARGO_TARGET_DIR:-target}/swift/bold-prompt"
+swift build -c release --package-path tools/bold-prompt --scratch-path "$PROMPT_OUT" -Xlinker -S > "$WORK/bold-prompt.log" 2>&1 \
+  || { cat "$WORK/bold-prompt.log" >&2; echo "build-pkg: swift build of tools/bold-prompt failed" >&2; exit 1; }
+
+REL="$WORK/root/Library/BoldOS/releases/$VERSION"
+mkdir -p "$REL/bin" "$REL/libexec" "$REL/licenses" "$WORK/root/Library/BoldOS/bin"
+# The programs the release carries in bin/ (cargo names; bold-sup is the supervisor), and the names that get a
+# launcher copy in /Library/BoldOS/bin. Every launched name must be in the release's bin/: check-release-bins.sh
+# below fails the build otherwise (0.1.18 shipped a bold-lifeboat launcher with no bold-lifeboat behind it).
+# tests/pkg-scripts.sh reads both lines.
+# bold-sup, bold-mdexclude, bold-power and bold-prompt are copied on their own: the first has another cargo name, the
+# others are not cargo's. bold-prompt has no launcher on purpose: TCC judges the program launchd started, so its
+# Accessibility grant must name bold-prompt itself (boldos tcc screen starts it from the release's bin/).
+RELEASE_BINS="bold-helperd bold-web boldos bold-canary bold-lifeboat bold-cpu"
+LAUNCHED="bold-sup bold-helperd bold-web boldos bold-canary bold-lifeboat bold-mdexclude bold-power bold-cpu"
+cp "$TGT/bold-sup" "$REL/bin/bold-sup"
+# The safety ballast (docs/parts/guard.md) runs from its own copy, so Activity Monitor shows its name. No launcher: only
+# the supervisor starts it, from the release's bin/.
+cp "$TGT/bold-sup" "$REL/bin/bold-safety-ballast"
+cp "$SWIFT_OUT/release/bold-mdexclude" "$REL/bin/bold-mdexclude"
+cp "$POWER_OUT/release/bold-power" "$REL/bin/bold-power"
+cp "$PROMPT_OUT/release/bold-prompt" "$REL/bin/bold-prompt"
+for n in $RELEASE_BINS; do cp "$TGT/$n" "$REL/bin/"; done
+# A crash report has addresses and the build ID (LC_UUID), no names: keep each program from before strip beside the pkg,
+# on this Mac, never in it. strip keeps the LC_UUID (docs/parts/update.md "How a release is built and signed").
+SYMS="$DIST/BoldOS-$VERSION-unstripped"
+rm -rf "$SYMS"; mkdir -p "$SYMS"
+cp "$REL"/bin/* "$TGT/boldos-app" "$TGT/bold-launch" "$SYMS/"
+strip -x "$REL"/bin/* 2>/dev/null || true
+if [ "${BOLD_DRILL_BROKEN_WEB:-0}" = 1 ]; then
+  echo "build-pkg: ROLLBACK DRILL: bold-web exits 78 in this release" >&2
+  printf '#!/bin/sh\n# rollback drill (BOLD_DRILL_BROKEN_WEB=1): this release must be rolled back\nexit 78\n' > "$REL/bin/bold-web"
+  chmod 755 "$REL/bin/bold-web"
+fi
+printf '%s\n' "$VERSION" > "$REL/VERSION"
+# shellcheck disable=SC2086 # a word list
+sh "$ROOT/scripts/release/check-release-bins.sh" "$REL" $LAUNCHED
+cp LICENSE NOTICE "$REL/licenses/"
+cp vendor/mdexclude/LICENSE.md "$REL/licenses/mdexclude-LICENSE.md"
+# The texts of what is compiled in: s6 and its libraries (ISC), gitleaks' token patterns (MIT), and the Rust crates (the
+# MIT text where a crate offers a choice).
+cp vendor/licenses/gitleaks-LICENSE vendor/s6/src/*.COPYING "$REL/licenses/"
+for c in vendor/boldos-crates/crates/*/; do
+  for l in "$c"LICENSE-MIT "$c"LICENSE; do
+    [ -f "$l" ] && { cp "$l" "$REL/licenses/crate-$(basename "$c")-LICENSE"; break; }
+  done
+done
+[ "$(find "$REL/licenses" -type f | wc -l)" -ge 15 ] || { echo "build-pkg: a license text is missing" >&2; exit 1; }
+# The agent's guide: the skill (also compiled into `boldos skill`) and the AGENTS.md that postinstall copies
+# to the state directory. The skill text is the same file the binary embeds, so the two cannot drift.
+cp -R share "$REL/share"
+
+# BoldOS.app: a click opens the dashboard, signed in (crates/boldos-app). It lives in the release; postinstall copies
+# it to /Applications with a receipt, the way it links /usr/local/bin/boldos. actool compiles the Liquid Glass icon
+# (assets/icon/AppIcon.icon, made by scripts/icon.mts) into Assets.car (macOS 26+) and AppIcon.icns.
+APP="$REL/BoldOS.app"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$TGT/boldos-app" "$APP/Contents/MacOS/BoldOS"
+strip -x "$APP/Contents/MacOS/BoldOS" 2>/dev/null || true
+fill scripts/release/app/Info.plist.in > "$APP/Contents/Info.plist"
+plutil -lint "$APP/Contents/Info.plist" >/dev/null
+printf 'APPL????' > "$APP/Contents/PkgInfo"
+xcrun actool --compile "$APP/Contents/Resources" --platform macosx --minimum-deployment-target "$MIN_MACOS_MAJOR.0" \
+  --app-icon AppIcon --output-partial-info-plist "$WORK/app-icon.plist" --errors --warnings assets/icon/AppIcon.icon >/dev/null
+[ -f "$APP/Contents/Resources/Assets.car" ] && [ -f "$APP/Contents/Resources/AppIcon.icns" ] \
+  || { echo "build-pkg: actool did not write the app icon" >&2; exit 1; }
+
+# Stable launchers: launchd plists and /usr/local/bin point here, and they exec into current/ (section 5). Each is a
+# copy of the signed bold-launch binary, not a shell script: Background Task Management attributes a daemon to the
+# program its plist names, and an unsigned script showed every BoldOS daemon as "Unknown Developer" (the test Mac).
+# The release carries one copy per name, libexec/launch/<name>, and sign_binaries signs each with the identifier
+# <name>. Until 2026-12-17 one signed libexec/bold-launch was copied to every name, so every launcher carried the
+# identifier bold-launch (seen on the test Mac): Background Task Management, TCC and the logs could not tell
+# them apart. The update switch installs libexec/launch/<name> over bin/<name> (launchers.rs). The release no longer
+# carries libexec/bold-launch: an older helperd that runs the switch then finds no launcher and leaves bin/ as
+# the installer wrote it, instead of putting the shared identifier back. Each copy is a Mach-O under the release,
+# so DIGESTS lists it. No row runs one, so a change in it alone restarts nothing. The bin/ copies are made after
+# signing (below), so they are byte for byte the release's signed files and the switch can compare bytes.
+mkdir -p "$REL/libexec/launch"
+for n in $LAUNCHED; do
+  cp "$TGT/bold-launch" "$REL/libexec/launch/$n"
+  strip -x "$REL/libexec/launch/$n" 2>/dev/null || true
+  chmod 0755 "$REL/libexec/launch/$n"
+done
+
+# Modules, compiled to JSON here so no TOML parser runs as root.
+sh scripts/modules-json.sh modules "$REL/modules"
+
+# The app catalogue: every catalog/native/<id>/app.json joined into catalog.json, the component pins next to
+# it, then checked by the helperd just built (unknown keys, ids, placeholders, loopback; docs/contract.md "Apps").
+sh scripts/release/catalog-json.sh catalog "$REL/catalog"
+"$TGT/bold-helperd" --check-catalog "$REL/catalog"
+
+# The update trust anchor (docs/history/architecture-v0.1.md section 5): postinstall copies share/anchor/ to /Library/BoldOS/anchor/
+# on a Mac that has none. Without it update.apply refuses: the update status reads blocked(no_anchor) or blocked(no_feed).
+if [ -n "${BOLD_TEAM_ID:-}" ]; then
+  printf '%s\n' "$BOLD_TEAM_ID" | grep -Eqx '[A-Z0-9]{10}' || { echo "build-pkg: BOLD_TEAM_ID must be 10 upper-case letters or digits" >&2; exit 1; }
+  mkdir -p "$REL/share/anchor"; printf '%s\n' "$BOLD_TEAM_ID" > "$REL/share/anchor/team_id"
+else
+  echo "build-pkg: no BOLD_TEAM_ID: the pkg pins no Team ID, so this release cannot update itself" >&2
+fi
+if [ -n "${BOLD_FEED_URL:-}" ]; then
+  case "$BOLD_FEED_URL" in https://*) ;; *) echo "build-pkg: BOLD_FEED_URL must be https://" >&2; exit 1 ;; esac
+  mkdir -p "$REL/share/anchor"; printf '%s\n' "$BOLD_FEED_URL" > "$REL/share/anchor/feed_url"
+else
+  echo "build-pkg: no BOLD_FEED_URL: the pkg names no update feed" >&2
+fi
+
+# The uninstall script ships in the release (helperd calls it as root; `boldos uninstall` reaches it).
+cp "$PKGDIR/uninstall" "$PKGDIR/lib.sh" "$PKGDIR/names.sh" "$PKGDIR/plists.sh" "$REL/libexec/"
+chmod 0755 "$REL/libexec/uninstall"
+
+# s6 (vendor/s6/build.sh: offline, patched, static).
+if [ "${BOLD_SKIP_S6:-0}" = 1 ]; then
+  echo "build-pkg: BOLD_SKIP_S6=1: the pkg has NO s6 binaries" >&2
+else
+  echo "build-pkg: building s6"
+  vendor/s6/build.sh "$WORK/s6" > "$WORK/s6.log"
+  mkdir -p "$REL/libexec/s6"
+  cp -R "$WORK/s6/bin" "$REL/libexec/s6/bin"
+  cp -R "$WORK/s6/bin" "$SYMS/s6"
+  strip -x "$REL"/libexec/s6/bin/* 2>/dev/null || true
+  if [ "${BOLD_DRILL_S6:-0}" = 1 ]; then
+    echo "build-pkg: S6-CHANGE DRILL: libexec/s6/bin/s6-drill-marker added" >&2
+    cp "$REL/libexec/s6/bin/s6-svstat" "$REL/libexec/s6/bin/s6-drill-marker"
+  fi
+fi
+
+# preowned (built from a pinned source; needs an Xcode with the macOS 27 SDK). Off by default: a machine without
+# that SDK still builds the rest, and the pkg then ships no preowned binary. BOLD_BUILD_PREOWNED=1 turns it on.
+# sign_binaries below reaches libexec/preowned (it signs every Mach-O under the release).
+if [ "${BOLD_BUILD_PREOWNED:-0}" = 1 ]; then
+  echo "build-pkg: building preowned"
+  scripts/release/build-preowned "$WORK/preowned" > "$WORK/preowned.log" 2>&1 || { cat "$WORK/preowned.log" >&2; exit 1; }
+  mkdir -p "$REL/libexec/preowned"
+  cp "$WORK/preowned/preowned" "$REL/libexec/preowned/preowned"
+  cp "$WORK/preowned/licenses/"* "$REL/licenses/"
+else
+  echo "build-pkg: BOLD_BUILD_PREOWNED is not 1: the pkg has NO preowned binary" >&2
+fi
+
+# ---- signing identities and the throwaway keychain (scripts/release/signing.sh, shared with sign-feed).
+. "$ROOT/scripts/release/signing.sh"
+
+# ---- Developer ID Application over every Mach-O, with the hardened runtime and a secure timestamp (notarization
+# refuses a signature without one). Skipped, loudly, without an application identity.
+sign_binaries() {
+  if [ -z "${BOLD_SIGN_APP:-}" ]; then echo "build-pkg: SIGNING SKIPPED (no application identity): binaries are unsigned" >&2; return 0; fi
+  # The Mach-O list is the DIGESTS list (the same find, made before signing), signed eight at a time by sign-one; every
+  # file is verified there, and the count of signed files must equal the count of digests.
+  _n=$(wc -l < "$REL/DIGESTS" | tr -d ' ')
+  SIGNED_LIST="$WORK/signed.list"; : > "$SIGNED_LIST"
+  export BOLD_SIGN_APP KCARG SIGNED_LIST
+  sed "s#^[0-9a-f]*  #$REL/#" "$REL/DIGESTS" | tr '\n' '\0' | xargs -0 -n1 -P8 sh "$ROOT/scripts/release/sign-one" \
+    || { echo "build-pkg: signing a Mach-O failed (above)" >&2; exit 1; }
+  _s=$(wc -l < "$SIGNED_LIST" | tr -d ' ')
+  [ "$_s" = "$_n" ] || { echo "build-pkg: signed $_s Mach-O files but DIGESTS lists $_n" >&2; exit 1; }
+  for n in $LAUNCHED; do
+    _id=$(codesign -dv "$REL/libexec/launch/$n" 2>&1 | sed -n 's/^Identifier=//p')
+    [ "$_id" = "$n" ] || { echo "build-pkg: the launcher for $n is signed as '$_id', not '$n'" >&2; exit 1; }
+  done
+  # The app as a bundle, after its executable: the bundle signature seals Info.plist and Resources.
+  # shellcheck disable=SC2086
+  codesign --force --options runtime --timestamp $KCARG --sign "$BOLD_SIGN_APP" "$REL/BoldOS.app"
+  codesign --verify --strict --deep "$REL/BoldOS.app"
+  echo "build-pkg: signed every Mach-O in the release, and BoldOS.app"
+}
+# DIGESTS: the SHA-256 of every Mach-O BEFORE signing ("<hex>  <path under the release>", sorted). A Developer ID
+# signature carries a secure timestamp, so two builds of the same code differ byte for byte; the update switch
+# compares these lines instead, so an update restarts only what really changed (the test Mac, 2026-12-11: every update
+# restarted every workload because the signed s6 binaries always differed).
+( cd "$REL" && find . -type f -perm -u+x | sed 's#^\./##' | LC_ALL=C sort | while read -r f; do
+    if file "$f" | grep -q 'Mach-O'; then printf '%s  %s\n' "$(shasum -a 256 "$f" | cut -d' ' -f1)" "$f"; fi
+  done ) > "$WORK/DIGESTS"
+mv "$WORK/DIGESTS" "$REL/DIGESTS"
+echo "build-pkg: DIGESTS: $(wc -l < "$REL/DIGESTS" | tr -d ' ') unsigned Mach-O digests"
+sign_binaries
+for n in $LAUNCHED; do
+  cp "$REL/libexec/launch/$n" "$WORK/root/Library/BoldOS/bin/$n"
+  chmod 0755 "$WORK/root/Library/BoldOS/bin/$n"
+done
+# The payload is whole now: every program in it must start and run on the oldest macOS the Installer takes.
+sh "$ROOT/scripts/release/check-min-macos.sh" "$MIN_MACOS_MAJOR" "$WORK/root"
+
+# Pkg scripts: the three scripts, the shared lib, and the VERSION the postinstall stages.
+S="$WORK/scripts"
+mkdir -p "$S"
+cp "$PKGDIR/preinstall" "$PKGDIR/postinstall" "$PKGDIR/uninstall" "$PKGDIR/lib.sh" "$PKGDIR/names.sh" "$PKGDIR/plists.sh" "$S/"
+chmod 0755 "$S"/*
+printf '%s\n' "$VERSION" > "$S/VERSION"
+
+pkgbuild --root "$WORK/root" --identifier "$PKG_ID" --version "$VERSION" --install-location / \
+  --scripts "$S" --ownership recommended --filter '\.DS_Store' "$WORK/boldos-component.pkg" >/dev/null
+
+mkdir -p "$WORK/resources"
+# background*.png: the app icon, bottom left of the Installer window (generated by scripts/icon.mts).
+cp "$PKGDIR/background.png" "$PKGDIR/background-dark.png" "$WORK/resources/"
+for f in welcome.html conclusion.html; do fill "$PKGDIR/$f" > "$WORK/resources/$f"; done
+fill "$PKGDIR/distribution.xml.in" > "$WORK/distribution.xml"
+# Every file of the pkg is there now: none may name a folder of this Mac.
+sh "$ROOT/scripts/release/check-no-home-path.sh" "$WORK/root" "$S" "$WORK/resources"
+OUT="$DIST/BoldOS-$VERSION-unsigned.pkg"
+rm -f "$OUT"
+productbuild --distribution "$WORK/distribution.xml" --resources "$WORK/resources" --package-path "$WORK" "$OUT" >/dev/null
+
+# ---- Developer ID Installer, then notarize and staple. Skipped without an installer identity; a signed pkg
+# without notary credentials is kept as -signed.pkg (Gatekeeper still refuses it on a download).
+sign_pkg() {
+  if [ -z "${BOLD_SIGN_INSTALLER:-}" ]; then
+    echo "build-pkg: SIGNING SKIPPED (no installer identity): the pkg is UNSIGNED" >&2
+    return 0
+  fi
+  if [ -n "${BOLD_NOTARY_PROFILE:-}" ]; then
+    set -- --keychain-profile "$BOLD_NOTARY_PROFILE"
+  elif [ -n "${BOLD_NOTARY_KEY:-}" ] && [ -n "${BOLD_NOTARY_KEY_ID:-}" ] && [ -n "${BOLD_NOTARY_ISSUER:-}" ]; then
+    set -- --key "$BOLD_NOTARY_KEY" --key-id "$BOLD_NOTARY_KEY_ID" --issuer "$BOLD_NOTARY_ISSUER"
+  else
+    set --
+  fi
+  SIGNED="$DIST/BoldOS-$VERSION.pkg"
+  [ $# -gt 0 ] || SIGNED="$DIST/BoldOS-$VERSION-signed.pkg"
+  rm -f "$SIGNED"
+  # shellcheck disable=SC2086
+  productsign --sign "$BOLD_SIGN_INSTALLER" $KCARG --timestamp "$OUT" "$SIGNED" >/dev/null
+  CS="$(pkgutil --check-signature "$SIGNED")"; printf '%s\n' "$CS" | sed -n '1,3p'
+  if [ $# -eq 0 ]; then
+    echo "build-pkg: NOT NOTARIZED (no notary credentials): $SIGNED" >&2
+    return 0
+  fi
+  R="$(xcrun notarytool submit "$SIGNED" "$@" --wait 2>&1)" || true
+  printf '%s\n' "$R" | grep -E '^ *status:' | tail -n 1 || true
+  if ! printf '%s\n' "$R" | grep -q 'status: Accepted'; then
+    echo "build-pkg: notarization was not accepted; read the log with: xcrun notarytool log <id> <credentials>" >&2
+    exit 1
+  fi
+  xcrun stapler staple "$SIGNED" >/dev/null
+  xcrun stapler validate "$SIGNED"
+  GK="$(spctl -a -vv -t install "$SIGNED" 2>&1)" || { printf '%s\n' "$GK" >&2; exit 1; }; printf '%s\n' "$GK" | sed -n '1,2p'
+  echo "build-pkg: signed, notarized, stapled: $SIGNED"
+}
+sign_pkg
+kc_cleanup
+
+echo "build-pkg: unsigned copy $OUT ($(du -k "$OUT" | cut -f1) KB)"

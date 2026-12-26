@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security fault in private
+    url: https://github.com/bold-os/boldos/security/advisories/new
+    about: Do not open a public issue for it.

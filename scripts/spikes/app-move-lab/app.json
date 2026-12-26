@@ -1,0 +1,16 @@
+{
+ "format": 1,
+ "id": "labpool",
+ "name": "Lab pool",
+ "summary": "VM test of the move to a pool user",
+ "tier": "verified",
+ "component": "labpool",
+ "bundled": null,
+ "data": ["state", "cell"],
+ "ports": [18495],
+ "package": {
+  "pkg_id": "co.boldos.lab.labpool",
+  "grant": {"priority": "normal", "timers": true, "session": true}
+ },
+ "pool_tested": true
+}

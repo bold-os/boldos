@@ -1,0 +1,105 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:boldos:schema:component-feed",
+ "title": "A component's channel feed, signed with the component team's Developer ID in <path>.sig (docs/parts/apps.md)",
+ "type": "object",
+ "properties": {
+  "format": {
+   "type": "string",
+   "enum": [
+    "boldos.component-feed/1"
+   ],
+   "description": "The component feed format."
+  },
+  "component": {
+   "type": "string",
+   "pattern": "^[a-z][a-z0-9.-]{0,63}$",
+   "description": "The catalogue component name; it must be the channel's."
+  },
+  "box": {
+   "type": "string",
+   "pattern": "^[a-z0-9-]{1,64}$",
+   "description": "The vendor's id of the one box this feed is for. When the box's vault secret names a box, it must be that one."
+  },
+  "token_sha256": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "1 to 8 SHA-256 values (64 lowercase hex digits), one per live feed token of that box. The box refuses the feed (blocked(feed_box)) unless the SHA-256 of its own token is listed."
+  },
+  "generated_at": {
+   "type": "integer",
+   "description": "When the feed was signed, unix seconds. A feed older than the last one accepted for this component is refused."
+  },
+  "expires_at": {
+   "type": "integer",
+   "description": "When the feed expires, unix seconds; at most the channel's max_days after generated_at."
+  },
+  "releases": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,8})([.-](0|[1-9][0-9]{0,8})){0,7}$",
+      "description": "An orderable version; also the component dir name."
+     },
+     "url": {
+      "type": "string",
+      "pattern": "^/v1/blob/[0-9a-f]{64}$",
+      "description": "With auth: exactly /v1/blob/<sha256>."
+     },
+     "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 of the download."
+     },
+     "size": {
+      "type": "integer",
+      "description": "Bytes of the download, 1 to 536870912."
+     },
+     "published": {
+      "type": "string",
+      "description": "When it was published (shown only)."
+     },
+     "notes": {
+      "type": "string",
+      "description": "Release notes or a link to them (shown only)."
+     },
+     "min_boldos": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$",
+      "description": "The oldest BoldOS (MAJOR.MINOR.PATCH) that runs this release. A box on an older BoldOS skips it (never downloads or holds it) and reads only its version and min_boldos, so a key it does not know refuses nothing; it checks again after its next BoldOS update. A BoldOS before the first that reads this key refuses the whole feed (docs/parts/apps.md, \"min_boldos\")."
+     }
+    },
+    "required": [
+     "version",
+     "url",
+     "sha256",
+     "size"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Each offered release, each version once."
+  },
+  "withdrawn": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "Orderable versions that never install, at most 64."
+  }
+ },
+ "required": [
+  "format",
+  "component",
+  "box",
+  "token_sha256",
+  "generated_at",
+  "expires_at",
+  "releases"
+ ],
+ "additionalProperties": false
+}

@@ -1,0 +1,23 @@
+name = "power"
+summary = "Stop the Mac sleeping so it stays reachable: system, disk and deep sleep off, wake on LAN, TCP keepalive."
+presets = ["server", "shared", "personal"]
+opt_in_presets = ["personal"]  # under personal it runs only when the owner sets allow.power on (docs/parts/profiles.md)
+platforms = ["macos"]
+chassis = ["desktop", "laptop"]
+changes = "setting"              # it changes an OS setting: Tier 2, a person approves (docs/history/architecture-v0.1.md section 2)
+lockout_risk = false
+
+[grants]
+root = true        # pmset writes need root
+
+[footprint]
+# Settings changed (each one is read back and saved before the first change).
+pmset = ["sleep", "disksleep", "displaysleep", "powernap", "standby", "hibernatemode", "womp", "tcpkeepalive"]
+files = ["{state}/modules/power/prior", "{state}/modules/power/scope", "{state}/preset"]
+plists = []
+# autorestart is owned by the boot module, not this one.
+
+[commands]
+apply = "apply.sh"
+verify = "verify.sh"
+remove = "remove.sh"

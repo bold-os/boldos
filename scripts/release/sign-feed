@@ -1,0 +1,89 @@
+#!/bin/sh
+# scripts/release/sign-feed: sign the update feed with the Developer ID Application certificate (docs/parts/update.md,
+# "The feed is signed"). Run it after the publisher writes feed.json. Then publish feed.json and feed.json.sig side
+# by side: the signature's URL is the feed's URL with .sig added.
+#
+#   BOLD_TEAM_ID=<team> BOLD_SIGN_APP=<identity> scripts/release/sign-feed <feed.json> [--days N]
+#   BOLD_TEAM_ID=<team> BOLD_SIGN_P12=<file.p12> scripts/release/sign-feed <feed.json> [--days N]
+#   BOLD_TEAM_ID=<team> BOLD_SIGN_P12=<file.p12> scripts/release/sign-feed --component <name> <feed.json> [--days N]
+#
+# --component <name>: the file is a component's channel feed (boldos.component-feed/1, docs/parts/apps.md), signed by
+# that component's own Team ID (its team_id in catalog/components.json). The check is then
+#   bold-helperd --check-component-feed <name> feed.json feed.json.sig <team> <max_days>
+# where <max_days> is the component's channel.max_days in catalog/components.json, else 14 (the v1 Mes channel's).
+# --days must be at most <max_days>, or nothing is signed.
+#
+# The identity comes the same way as build-pkg's (scripts/release/signing.sh): BOLD_SIGN_APP names a Developer ID
+# Application identity already in a keychain (its name or SHA-1), or BOLD_SIGN_P12 is its .p12 (password in
+# BOLD_SIGN_P12_PASS or <name>.pass), imported into a throwaway keychain that is deleted on exit.
+# BOLD_TEAM_ID is the Team ID the release pins (build-pkg's BOLD_TEAM_ID, /Library/BoldOS/anchor/team_id).
+# --days N: the feed expires N days after now (default 30, 1 to 90). helperd refuses an expired feed, so sign a fresh
+# feed before it expires, also when no release changed: that is the freeze protection.
+#
+# It sets generated_at (now) and expires_at in feed.json, in unix seconds (plutil rewrites the file as compact JSON),
+# then runs
+#   codesign -s <identity> --timestamp --detached feed.json.sig feed.json
+# (the secure timestamp needs the network), then checks its own output with the check helperd runs on a fetched feed:
+#   bold-helperd --check-feed feed.json feed.json.sig <team>
+# (the signature against the Developer ID requirement with the Team ID, the parse, the times). It uses
+# <CARGO_TARGET_DIR or target>/release/bold-helperd (build-pkg builds it), else .../debug/bold-helperd. A failed check removes the .sig.
+set -eu
+ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
+die() { echo "sign-feed: $1" >&2; exit "${2:-64}"; }
+
+FEED="" DAYS=30 COMPONENT=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --days) [ $# -ge 2 ] || die "--days needs a number"; DAYS=$2; shift 2 ;;
+    --component) [ $# -ge 2 ] || die "--component needs a name"; COMPONENT=$2; shift 2 ;;
+    -*) die "unknown option $1" ;;
+    *) [ -z "$FEED" ] || die "one feed file only"; FEED=$1; shift ;;
+  esac
+done
+[ -n "$FEED" ] || die "usage: BOLD_TEAM_ID=<team> BOLD_SIGN_APP=<identity> $0 [--component <name>] <feed.json> [--days N]"
+TEAM="${BOLD_TEAM_ID:-}"
+printf '%s\n' "$TEAM" | grep -Eqx '[A-Z0-9]{10}' || die "BOLD_TEAM_ID must be the release's Team ID (10 upper-case letters or digits)"
+case "$DAYS" in ''|*[!0-9]*) die "--days must be a number from 1 to 90" ;; esac
+[ "$DAYS" -ge 1 ] && [ "$DAYS" -le 90 ] || die "--days must be from 1 to 90 (helperd refuses a longer lifetime)"
+[ -f "$FEED" ] || die "no feed file at $FEED"
+MAXD=""
+if [ -n "$COMPONENT" ]; then
+  printf '%s\n' "$COMPONENT" | grep -Eqx '[a-z][a-z0-9-]{0,63}' || die "--component must be a component name without a dot (a-z 0-9 -, a letter first)"
+  MAXD=$(plutil -extract "components.$COMPONENT.channel.max_days" raw -o - "$ROOT/catalog/components.json" 2>/dev/null || echo 14)
+  case "$MAXD" in ''|*[!0-9]*) die "catalog/components.json: $COMPONENT's channel.max_days is not a number" ;; esac
+  PIN_TEAM=$(plutil -extract "components.$COMPONENT.team_id" raw -o - "$ROOT/catalog/components.json" 2>/dev/null || true)
+  [ -z "$PIN_TEAM" ] || [ "$PIN_TEAM" = "$TEAM" ] || die "BOLD_TEAM_ID $TEAM is not $COMPONENT's team_id ($PIN_TEAM): the box checks the feed against the pin's"
+  [ "$DAYS" -le "$MAXD" ] || die "--days $DAYS is more than $COMPONENT's channel.max_days ($MAXD): helperd would refuse the feed"
+fi
+# Cargo's output folder, as build-pkg reads it: CARGO_TARGET_DIR when set (relative to the repo), else target.
+case "${CARGO_TARGET_DIR:-target}" in /*) TGT="${CARGO_TARGET_DIR}" ;; *) TGT="$ROOT/${CARGO_TARGET_DIR:-target}" ;; esac
+HELPERD="$TGT/release/bold-helperd"
+[ -x "$HELPERD" ] || HELPERD="$TGT/debug/bold-helperd"
+[ -x "$HELPERD" ] || die "no bold-helperd in $TGT: run scripts/release/build-pkg (or cargo build -p bold-helperd) first" 69
+[ -n "${BOLD_SIGN_APP:-}${BOLD_SIGN_P12:-}" ] || die "no Developer ID Application identity: set BOLD_SIGN_APP or BOLD_SIGN_P12"
+
+WORK="$(mktemp -d)"
+BOLD_INSTALLER_P12=""  # the feed needs only the application identity
+. "$ROOT/scripts/release/signing.sh"
+# shellcheck disable=SC2154 # st is set inside the trap string itself
+trap 'st=$?; kc_cleanup; rm -rf "$WORK"; exit $st' EXIT
+
+NOW=$(date -u +%s)
+EXP=$((NOW + DAYS * 86400))
+plutil -replace generated_at -integer "$NOW" "$FEED"
+plutil -replace expires_at -integer "$EXP" "$FEED"
+SIG="$FEED.sig"
+rm -f "$SIG"
+# shellcheck disable=SC2086 # KCARG is empty or two words
+codesign -s "$BOLD_SIGN_APP" $KCARG --timestamp --detached "$SIG" "$FEED"
+if [ -n "$COMPONENT" ]; then
+  set -- --check-component-feed "$COMPONENT" "$FEED" "$SIG" "$TEAM" "$MAXD"
+else
+  set -- --check-feed "$FEED" "$SIG" "$TEAM"
+fi
+if "$HELPERD" "$@"; then
+  echo "sign-feed: $SIG is signed; the feed expires in $DAYS days. Publish $FEED and $SIG side by side."
+  exit 0
+fi
+rm -f "$SIG"
+die "the new signature does not pass helperd's check (above): is BOLD_SIGN_APP a Developer ID Application identity of Team ID $TEAM?" 70

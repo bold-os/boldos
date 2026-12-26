@@ -1,0 +1,23 @@
+[package]
+name = "boldos-app"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "BoldOS.app: a click on the BoldOS icon opens the dashboard, signed in with a one-time link"
+license = "AGPL-3.0-only"
+
+# std only, plus our own bold-proto for its JSON reader.
+[dependencies]
+bold-proto = { path = "../bold-proto" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# A print macro panics when the write fails (a full disk, a closed pipe). Use bold_proto::quiet (logeln!, outln!).
+[lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"
+
+[[bin]]
+name = "boldos-app"
+path = "src/main.rs"

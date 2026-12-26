@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- BoldOS.app (crates/boldos-app). build-pkg fills @NAMESPACE@, @VERSION@ and @MIN_MACOS@ (names.sh). LSUIElement: the app opens the
+     dashboard and exits at once, so it shows no Dock tile of its own while it runs; it can still be kept in the Dock. -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>@NAMESPACE@.BoldOS</string>
+  <key>CFBundleName</key><string>BoldOS</string>
+  <key>CFBundleDisplayName</key><string>BoldOS</string>
+  <key>CFBundleExecutable</key><string>BoldOS</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>CFBundleVersion</key><string>@VERSION@</string>
+  <key>CFBundleIconName</key><string>AppIcon</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>LSMinimumSystemVersion</key><string>@MIN_MACOS@.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHumanReadableCopyright</key><string>BoldOS, AGPL-3.0-only</string>
+</dict>
+</plist>

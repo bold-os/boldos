@@ -1,0 +1,29 @@
+[package]
+name = "bold-cpu"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "BoldOS CPU ledger: every busy CPU-second charged to a process, a coalition or the kernel, closed against the host's busy ticks (docs/parts/cpu.md)"
+license = "AGPL-3.0-only"
+
+# std, bold-sys (the audited system calls: coalitions, host ticks, rusage, the process table) and bold-proto (json, quiet
+# printers). No third-party crate of its own. A separate small root binary on purpose (the owner, 2026-12-18).
+[dependencies]
+bold-sys = { path = "../bold-sys" }
+bold-proto = { path = "../bold-proto" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# A print macro panics when the write fails (a full disk, a closed pipe). Use bold_proto::quiet.
+[lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"
+
+[lib]
+name = "bold_cpu"
+path = "src/lib.rs"
+
+[[bin]]
+name = "bold-cpu"
+path = "src/main.rs"

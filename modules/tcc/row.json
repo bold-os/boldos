@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "rows": [
+    {
+      "id": "tcc-watch",
+      "kind": "server",
+      "managed": "sup",
+      "expect": "up",
+      "run": ["/Library/BoldOS/bin/boldos", "tcc", "run", "--state", "/var/boldos-root/tcc"],
+      "priority": "background",
+      "stopGraceS": 5,
+      "rssCapMb": 64,
+      "writeBudgetGbDay": 1
+    }
+  ]
+}

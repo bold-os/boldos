@@ -1,0 +1,36 @@
+[package]
+name = "bold-sys"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "BoldOS audited system calls, the one crate with unsafe code (the supervisor and the lifeboat): exec in place, sysctl by name and by mib, local time, the signal flags, the process table, libproc info and rusage, kill, the thermal level (libnotify), the zone map (memorystatus_control), the resource coalitions and the host's CPU ticks (the CPU ledger)"
+license = "AGPL-3.0-only"
+
+# Decision D3 and its addendum (2026-12-12): the FFI wrappers that both the supervisor (`boldos`) and the lifeboat
+# (`bold-lifeboat`) need live here, moved out of boldos/src/sys.rs (not copied). The workspace total of unsafe sites
+# did not grow; scripts/rust-safety.sh checks this crate's list (crates/bold-sys/unsafe-sites.txt) and the total.
+# Two third-party crates, both vendored: rustix (kill, kill(pid, 0), statvfs, and mlock: its `mm` feature, 2026-12-12,
+# no new crate, no new extern) and nix (below). Not a fork of either (the owner, 2026-12-20).
+[dependencies]
+rustix = { version = "1.1", default-features = false, features = ["std", "process", "fs", "mm"] }
+# nix (=0.32.0, already vendored for boldos, bold-helperd and bold-guestlink; 2026-12-20): posix_spawn with SETEXEC
+# (`process`) and signal(3) (`signal`) for the supervisor calls moved here from boldos/src/sys.rs. Safe API but
+# `signal`, an unsafe fn (one site). No new crate.
+nix = { version = "=0.32.0", default-features = false, features = ["process", "signal"] }
+
+# Tests only: the `time` feature of the same rustix, for clock_gettime on the thread and process CPU clocks (an
+# independent measure of CPU time for the rusage unit test). The release build does not get it.
+[dev-dependencies]
+rustix = { version = "1.1", default-features = false, features = ["std", "process", "fs", "mm", "time"] }
+
+# Denied crate-wide; src/lib.rs carries the one `#![allow(unsafe_code)]` (checked by scripts/rust-safety.sh).
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"
+
+[lib]
+name = "bold_sys"
+path = "src/lib.rs"

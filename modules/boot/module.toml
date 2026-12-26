@@ -1,0 +1,23 @@
+name = "boot"
+summary = "Make the Mac come back with nobody logged in: Remote Login on, restart after power failure."
+presets = ["server", "shared", "personal"]
+opt_in_presets = ["personal"]  # under personal it runs only when the owner sets allow.boot on (docs/parts/profiles.md)
+platforms = ["macos"]
+chassis = ["desktop", "laptop"]
+changes = "setting"              # it changes an OS setting: Tier 2, a person approves (docs/history/architecture-v0.1.md section 2)
+lockout_risk = false
+
+[grants]
+root = true        # launchctl enable/bootstrap in the system domain, pmset
+# The scripts avoid `systemsetup -setremotelogin`, which needs Full Disk Access.
+
+[footprint]
+launchd = ["system/com.openssh.sshd (enabled and bootstrapped; Apple's own job, not ours)"]
+pmset = ["autorestart"]          # owned here, not by the power module
+files = ["{state}/modules/boot/prior", "{state}/preset"]
+plists = []                      # the boot module installs no LaunchDaemon of its own
+
+[commands]
+apply = "apply.sh"
+verify = "verify.sh"
+remove = "remove.sh"

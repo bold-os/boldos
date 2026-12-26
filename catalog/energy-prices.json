@@ -1,0 +1,287 @@
+{
+ "format": 1,
+ "us": {
+  "source": "EIA Electric Power Monthly, Table 5.6.A, average residential price",
+  "url": "https://www.eia.gov/electricity/monthly/epm_table_grapher.php?t=epmt_5_6_a",
+  "period": "2026-09",
+  "note": "preliminary 2026 values, released 2026-11-24",
+  "unit": "cents per kWh",
+  "currency": "USD",
+  "avg_cents": 18.17,
+  "states": {
+   "AL": {
+    "name": "Alabama",
+    "cents": 16.64
+   },
+   "AK": {
+    "name": "Alaska",
+    "cents": 28.0
+   },
+   "AZ": {
+    "name": "Arizona",
+    "cents": 14.92
+   },
+   "AR": {
+    "name": "Arkansas",
+    "cents": 14.54
+   },
+   "CA": {
+    "name": "California",
+    "cents": 30.86
+   },
+   "CO": {
+    "name": "Colorado",
+    "cents": 17.88
+   },
+   "CT": {
+    "name": "Connecticut",
+    "cents": 27.09
+   },
+   "DE": {
+    "name": "Delaware",
+    "cents": 18.89
+   },
+   "DC": {
+    "name": "District of Columbia",
+    "cents": 25.82
+   },
+   "FL": {
+    "name": "Florida",
+    "cents": 14.74
+   },
+   "GA": {
+    "name": "Georgia",
+    "cents": 16.27
+   },
+   "HI": {
+    "name": "Hawaii",
+    "cents": 48.31
+   },
+   "ID": {
+    "name": "Idaho",
+    "cents": 14.39
+   },
+   "IL": {
+    "name": "Illinois",
+    "cents": 19.14
+   },
+   "IN": {
+    "name": "Indiana",
+    "cents": 17.05
+   },
+   "IA": {
+    "name": "Iowa",
+    "cents": 14.99
+   },
+   "KS": {
+    "name": "Kansas",
+    "cents": 15.83
+   },
+   "KY": {
+    "name": "Kentucky",
+    "cents": 13.54
+   },
+   "LA": {
+    "name": "Louisiana",
+    "cents": 13.33
+   },
+   "ME": {
+    "name": "Maine",
+    "cents": 31.29
+   },
+   "MD": {
+    "name": "Maryland",
+    "cents": 21.54
+   },
+   "MA": {
+    "name": "Massachusetts",
+    "cents": 30.97
+   },
+   "MI": {
+    "name": "Michigan",
+    "cents": 23.17
+   },
+   "MN": {
+    "name": "Minnesota",
+    "cents": 17.37
+   },
+   "MS": {
+    "name": "Mississippi",
+    "cents": 14.47
+   },
+   "MO": {
+    "name": "Missouri",
+    "cents": 16.01
+   },
+   "MT": {
+    "name": "Montana",
+    "cents": 15.69
+   },
+   "NE": {
+    "name": "Nebraska",
+    "cents": 13.87
+   },
+   "NV": {
+    "name": "Nevada",
+    "cents": 13.25
+   },
+   "NH": {
+    "name": "New Hampshire",
+    "cents": 29.17
+   },
+   "NJ": {
+    "name": "New Jersey",
+    "cents": 24.64
+   },
+   "NM": {
+    "name": "New Mexico",
+    "cents": 16.96
+   },
+   "NY": {
+    "name": "New York",
+    "cents": 28.42
+   },
+   "NC": {
+    "name": "North Carolina",
+    "cents": 15.41
+   },
+   "ND": {
+    "name": "North Dakota",
+    "cents": 14.29
+   },
+   "OH": {
+    "name": "Ohio",
+    "cents": 19.09
+   },
+   "OK": {
+    "name": "Oklahoma",
+    "cents": 15.22
+   },
+   "OR": {
+    "name": "Oregon",
+    "cents": 15.73
+   },
+   "PA": {
+    "name": "Pennsylvania",
+    "cents": 22.2
+   },
+   "RI": {
+    "name": "Rhode Island",
+    "cents": 29.93
+   },
+   "SC": {
+    "name": "South Carolina",
+    "cents": 16.5
+   },
+   "SD": {
+    "name": "South Dakota",
+    "cents": 16.31
+   },
+   "TN": {
+    "name": "Tennessee",
+    "cents": 13.29
+   },
+   "TX": {
+    "name": "Texas",
+    "cents": 15.91
+   },
+   "UT": {
+    "name": "Utah",
+    "cents": 13.41
+   },
+   "VT": {
+    "name": "Vermont",
+    "cents": 24.83
+   },
+   "VA": {
+    "name": "Virginia",
+    "cents": 17.74
+   },
+   "WA": {
+    "name": "Washington",
+    "cents": 15.0
+   },
+   "WV": {
+    "name": "West Virginia",
+    "cents": 16.23
+   },
+   "WI": {
+    "name": "Wisconsin",
+    "cents": 19.42
+   },
+   "WY": {
+    "name": "Wyoming",
+    "cents": 14.96
+   }
+  }
+ },
+ "eu": {
+  "source": "Eurostat nrg_pc_204, household band DC (2,500 to 4,999 kWh a year), all taxes and levies",
+  "url": "https://ec.europa.eu/eurostat/statistics-explained/index.php/Electricity_price_statistics",
+  "period": "2026-S1",
+  "unit": "EUR per kWh",
+  "currency": "EUR",
+  "avg": 0.2832,
+  "countries": {
+   "BE": 0.3575,
+   "BG": 0.1341,
+   "CZ": 0.2884,
+   "DK": 0.2375,
+   "DE": 0.3618,
+   "EE": 0.2118,
+   "IE": 0.3871,
+   "GR": 0.2401,
+   "ES": 0.2509,
+   "FR": 0.2485,
+   "HR": 0.1816,
+   "IT": 0.3142,
+   "CY": 0.2688,
+   "LV": 0.2415,
+   "LT": 0.2162,
+   "LU": 0.2023,
+   "HU": 0.1139,
+   "MT": 0.1268,
+   "NL": 0.244,
+   "AT": 0.326,
+   "PL": 0.2999,
+   "PT": 0.2367,
+   "RO": 0.2836,
+   "SI": 0.2118,
+   "SK": 0.1985,
+   "FI": 0.2694,
+   "SE": 0.3062
+  }
+ },
+ "models": {
+  "source": "Apple, Mac mini power consumption and thermal output (wall power)",
+  "url": "https://support.apple.com/en-us/103253",
+  "date": "2026-09-21",
+  "list": {
+   "Macmini9,1": {
+    "name": "Mac mini (M1, 2020)",
+    "idle_w": 6.8,
+    "max_w": 39
+   },
+   "Mac14,3": {
+    "name": "Mac mini (M2, 2023)",
+    "idle_w": 7,
+    "max_w": 50
+   },
+   "Mac14,12": {
+    "name": "Mac mini (M2 Pro, 2023)",
+    "idle_w": 7,
+    "max_w": 100
+   },
+   "Mac16,10": {
+    "name": "Mac mini (M4, 2024)",
+    "idle_w": 4,
+    "max_w": 65
+   },
+   "Mac16,11": {
+    "name": "Mac mini (M4 Pro, 2024)",
+    "idle_w": 5,
+    "max_w": 140
+   }
+  }
+ }
+}

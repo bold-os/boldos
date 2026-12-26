@@ -1,0 +1,32 @@
+[package]
+name = "bold-web"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "BoldOS dashboard: a small std-only HTTP/1.1 server on 127.0.0.1:8480, a client of helperd's socket"
+license = "AGPL-3.0-only"
+
+# bold-proto and std only (build step 8: no third-party crate is approved, so the HTTP server is ours).
+# The page script is plain TypeScript compiled at release time (ui/); its output is committed and embedded.
+[dependencies]
+bold-proto = { path = "../bold-proto" }
+
+# The end-to-end test runs a real helperd in test mode in the same process. Tests only; never in the binary.
+[dev-dependencies]
+bold-helperd = { path = "../bold-helperd" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# A print macro panics when the write fails (a full disk, a closed pipe). Use bold_proto::quiet (logeln!, outln!).
+[lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"
+
+[lib]
+name = "bold_web"
+path = "src/lib.rs"
+
+[[bin]]
+name = "bold-web"
+path = "src/main.rs"

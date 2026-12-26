@@ -1,0 +1,76 @@
+#!/bin/sh
+# scripts/release/publish-layout: lay out one release for the public feed, ready to copy. It uploads nothing.
+# docs/parts/update.md, "First install from the feed".
+#
+#   BOLD_TEAM_ID=<team> BOLD_SIGN_APP=<identity> scripts/release/publish-layout dist/BoldOS-<v>.pkg [--out DIR]
+#       [--base-url URL] [--days N]
+#   (or BOLD_SIGN_P12=<file.p12> in place of BOLD_SIGN_APP, as for sign-feed)
+#
+# It writes DIR/releases/ (DIR defaults to dist/publish) with three files:
+#   BoldOS-<v>.pkg   a copy of the notarized pkg
+#   feed.json        one release: version, url (<base-url>/BoldOS-<v>.pkg), sha256, size, published, and notes (the
+#                    version's CHANGELOG.md section, when there is one)
+#   feed.json.sig    the detached Developer ID Application signature (scripts/release/sign-feed, --days N, default 30)
+# Copy the three files into the boldos.co site's public/releases/. The feed URL is then <base-url>/feed.json
+# (default base https://boldos.co/releases), the URL that build-pkg's BOLD_FEED_URL and install-from-feed.sh use.
+#
+# Before it writes anything it checks the pkg as install-from-feed.sh will: the name is BoldOS-<v>.pkg (build-pkg's
+# name for a notarized pkg), and pkgutil --check-signature shows an Apple-issued Developer ID Installer certificate of
+# BOLD_TEAM_ID and "trusted by the Apple notary service". sign-feed then checks its own signature with helperd's check.
+# On any refusal DIR/releases is not written. An existing DIR/releases is refused: remove it first.
+# The feed lists only this release. A box takes the highest version, so older releases need not be listed.
+set -eu
+ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
+die() { echo "publish-layout: $1" >&2; exit "${2:-64}"; }
+
+PKG="" OUT="$ROOT/dist/publish" BASE="https://boldos.co/releases" DAYS=30
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out) [ $# -ge 2 ] || die "--out needs a directory"; OUT=$2; shift 2 ;;
+    --base-url) [ $# -ge 2 ] || die "--base-url needs a URL"; BASE=${2%/}; shift 2 ;;
+    --days) [ $# -ge 2 ] || die "--days needs a number"; DAYS=$2; shift 2 ;;
+    -*) die "unknown option $1" ;;
+    *) [ -z "$PKG" ] || die "one pkg only"; PKG=$1; shift ;;
+  esac
+done
+[ -n "$PKG" ] || die "usage: BOLD_TEAM_ID=<team> BOLD_SIGN_APP=<identity> $0 dist/BoldOS-<v>.pkg [--out DIR] [--base-url URL] [--days N]"
+TEAM="${BOLD_TEAM_ID:-}"
+printf '%s\n' "$TEAM" | grep -Eqx '[A-Z0-9]{10}' || die "BOLD_TEAM_ID must be the release's Team ID (10 upper-case letters or digits)"
+case "$BASE" in https://?*) ;; *) die "--base-url must be https://" ;; esac
+[ -f "$PKG" ] || die "no pkg at $PKG"
+NAME=$(basename "$PKG")
+VERSION=$(printf '%s\n' "$NAME" | sed -n 's/^BoldOS-\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)\.pkg$/\1/p')
+[ -n "$VERSION" ] || die "$NAME is not BoldOS-<version>.pkg: publish only the notarized pkg (not -signed or -unsigned)"
+[ ! -e "$OUT/releases" ] || die "$OUT/releases exists: remove it first"
+
+# The pkg's signature, by the rules install-from-feed.sh and helperd use.
+SIG=$(pkgutil --check-signature "$PKG" 2>&1) || die "pkgutil --check-signature refused $NAME" 65
+printf '%s\n' "$SIG" | grep -q '^[[:space:]]*Status: signed by a developer certificate issued by Apple' \
+  || die "$NAME is not signed with an Apple-issued Developer ID" 65
+printf '%s\n' "$SIG" | grep -q "^[[:space:]]*1\. Developer ID Installer: .*($TEAM)[[:space:]]*\$" \
+  || die "$NAME is not signed by a Developer ID Installer certificate of Team ID $TEAM" 65
+printf '%s\n' "$SIG" | grep -q '^[[:space:]]*Notarization: trusted by the Apple notary service' \
+  || die "$NAME is not notarized (no notary line from pkgutil): run build-pkg with notary credentials" 65
+
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
+REL="$STAGE/releases"
+mkdir "$REL"
+cp "$PKG" "$REL/$NAME"
+SHA=$(shasum -a 256 "$REL/$NAME" | awk '{ print $1 }')
+SIZE=$(wc -c < "$REL/$NAME" | tr -d ' ')
+NOW_ISO=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+# What a Mac shows before it updates. A version with no section is laid out without notes, so that `release.mts stop`
+# never waits for a text; `release.mts prepare` refuses a new release without one.
+NOTES=$(node "$ROOT/scripts/release/notes.mts" "$VERSION") && NOTES=",\"notes\":$NOTES" \
+  || { echo "publish-layout: the feed has no notes" >&2; NOTES=""; }
+# generated_at and expires_at are placeholders: sign-feed writes both before it signs.
+printf '{"format":"boldos.feed/1","channel":"stable","generated_at":1,"expires_at":2,"releases":[{"version":"%s","url":"%s/%s","sha256":"%s","size":%s,"published":"%s"%s}]}\n' \
+  "$VERSION" "$BASE" "$NAME" "$SHA" "$SIZE" "$NOW_ISO" "$NOTES" > "$REL/feed.json"
+sh "$ROOT/scripts/release/sign-feed" "$REL/feed.json" --days "$DAYS" || die "sign-feed refused (above); nothing is written" 70
+[ -s "$REL/feed.json.sig" ] || die "sign-feed left no feed.json.sig; nothing is written" 70
+
+mkdir -p "$OUT"
+mv "$REL" "$OUT/releases"
+echo "publish-layout: $OUT/releases holds $NAME, feed.json and feed.json.sig (BoldOS $VERSION, $SIZE bytes)."
+echo "publish-layout: copy the three files into the site's public/releases/. Nothing was uploaded."

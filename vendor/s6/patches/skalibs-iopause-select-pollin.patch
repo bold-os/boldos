@@ -1,0 +1,14 @@
+--- a/src/libstddjb/iopause_select.c
++++ b/src/libstddjb/iopause_select.c
+@@ -57,7 +57,10 @@
+   if (r > 0)
+     for (unsigned int i = 0 ; i < len ; i++) if (x[i].fd >= 0)
+     {
+-      if (FD_ISSET(x[i].fd, &rfds)) x[i].revents |= IOPAUSE_READ ;
++      /* boldos patch: report POLLIN only. IOPAUSE_READ includes POLLHUP, which overlaps
++         IOPAUSE_EXCEPT, so every readable fd looked like an exception and s6-svscan
++         panicked on its first SIGCHLD or control command (macOS uses this backend). */
++      if (FD_ISSET(x[i].fd, &rfds)) x[i].revents |= POLLIN ;
+       if (FD_ISSET(x[i].fd, &wfds)) x[i].revents |= IOPAUSE_WRITE ;
+       if (FD_ISSET(x[i].fd, &xfds)) x[i].revents |= IOPAUSE_EXCEPT | x[i].events ;
+     }

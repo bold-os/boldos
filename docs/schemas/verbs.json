@@ -1,0 +1,2235 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:boldos:schema:verbs",
+ "title": "The verb table: the names a request may use, with tier, MCP class, who may call each and argument kinds",
+ "type": "string",
+ "enum": [
+  "status",
+  "verify",
+  "plan",
+  "logs",
+  "events",
+  "timeline",
+  "energy",
+  "energy.apps",
+  "battery",
+  "cpu",
+  "device",
+  "tcc",
+  "tokens",
+  "approval",
+  "job",
+  "job.wait",
+  "app",
+  "update",
+  "survive",
+  "apply",
+  "module.repair",
+  "confirm",
+  "svc.start",
+  "svc.stop",
+  "svc.restart",
+  "app.install",
+  "app.upgrade",
+  "app.start",
+  "app.stop",
+  "model.pull",
+  "survive.pre",
+  "update.apply",
+  "update.rollback",
+  "expose.tailnet",
+  "expose.off",
+  "dashboard.link",
+  "apple.signin",
+  "apple.signin.allow",
+  "apple.signin.deny",
+  "approval.ok",
+  "setup.apply",
+  "app.remove",
+  "app.isolate",
+  "expose.lan",
+  "approval.passphrase.set",
+  "approval.reset",
+  "approval.delegate.add",
+  "approval.delegate.remove",
+  "lifeboat.arm",
+  "lifeboat.disarm",
+  "vm.shutdown",
+  "uninstall",
+  "needs",
+  "needs.set",
+  "prefs",
+  "prefs.set",
+  "secret",
+  "secret.check",
+  "secret.redact",
+  "secret.scan",
+  "secret.add",
+  "secret.rotate",
+  "secret.remove",
+  "secret.grant",
+  "secret.revoke",
+  "secret.resolve",
+  "disk",
+  "disk.proposals",
+  "disk.rubric",
+  "disk.rubric.set",
+  "disk.mark",
+  "disk.clean",
+  "disk.tm.exclude",
+  "disk.tm.include",
+  "spotlight.exclude",
+  "spotlight.include",
+  "room",
+  "plugin",
+  "plugin.record",
+  "plugin.forget",
+  "plugin.trust",
+  "plugin.untrust"
+ ],
+ "x-verbs": [
+  {
+   "name": "status",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": []
+  },
+  {
+   "name": "verify",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "module",
+     "required": false,
+     "type": {
+      "kind": "id",
+      "of": "module"
+     }
+    }
+   ]
+  },
+  {
+   "name": "plan",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "preset",
+     "required": false,
+     "type": {
+      "kind": "enum",
+      "values": [
+       "server",
+       "shared",
+       "personal"
+      ]
+     }
+    },
+    {
+     "name": "laptop_use",
+     "required": false,
+     "type": {
+      "kind": "enum",
+      "values": [
+       "stationary",
+       "portable"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "logs",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "row",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "row"
+     }
+    },
+    {
+     "name": "limit",
+     "required": false,
+     "type": {
+      "kind": "int",
+      "min": 1,
+      "max": 5000
+     }
+    },
+    {
+     "name": "since",
+     "required": false,
+     "type": {
+      "kind": "seconds",
+      "min": 1,
+      "max": 31536000
+     }
+    },
+    {
+     "name": "around",
+     "required": false,
+     "type": {
+      "kind": "cursor"
+     }
+    }
+   ]
+  },
+  {
+   "name": "events",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": true,
+   "args": [
+    {
+     "name": "since",
+     "required": false,
+     "type": {
+      "kind": "seconds",
+      "min": 1,
+      "max": 31536000
+     }
+    },
+    {
+     "name": "boot",
+     "required": false,
+     "type": {
+      "kind": "int",
+      "min": -1000,
+      "max": 0
+     }
+    },
+    {
+     "name": "min_sev",
+     "required": false,
+     "type": {
+      "kind": "enum",
+      "values": [
+       "debug",
+       "info",
+       "warn",
+       "error",
+       "fatal"
+      ]
+     }
+    },
+    {
+     "name": "src",
+     "required": false,
+     "type": {
+      "kind": "enum",
+      "values": [
+       "helperd",
+       "sup",
+       "finish",
+       "obs",
+       "col.reports",
+       "col.oslog",
+       "user",
+       "install"
+      ]
+     }
+    },
+    {
+     "name": "id",
+     "required": false,
+     "type": {
+      "kind": "id",
+      "of": "eventid"
+     }
+    },
+    {
+     "name": "row",
+     "required": false,
+     "type": {
+      "kind": "id",
+      "of": "row"
+     }
+    },
+    {
+     "name": "txn",
+     "required": false,
+     "type": {
+      "kind": "id",
+      "of": "txn"
+     }
+    },
+    {
+     "name": "around",
+     "required": false,
+     "type": {
+      "kind": "cursor"
+     }
+    },
+    {
+     "name": "after",
+     "required": false,
+     "type": {
+      "kind": "cursor"
+     }
+    },
+    {
+     "name": "limit",
+     "required": false,
+     "type": {
+      "kind": "int",
+      "min": 1,
+      "max": 5000
+     }
+    },
+    {
+     "name": "summary",
+     "required": false,
+     "type": {
+      "kind": "bool"
+     }
+    },
+    {
+     "name": "changes",
+     "required": false,
+     "type": {
+      "kind": "bool"
+     }
+    }
+   ]
+  },
+  {
+   "name": "timeline",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": true,
+   "args": [
+    {
+     "name": "since",
+     "required": false,
+     "type": {
+      "kind": "seconds",
+      "min": 1,
+      "max": 31536000
+     }
+    },
+    {
+     "name": "boot",
+     "required": false,
+     "type": {
+      "kind": "int",
+      "min": -1000,
+      "max": 0
+     }
+    },
+    {
+     "name": "around",
+     "required": false,
+     "type": {
+      "kind": "cursor"
+     }
+    }
+   ]
+  },
+  {
+   "name": "energy",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": true,
+   "args": []
+  },
+  {
+   "name": "energy.apps",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": true,
+   "args": [
+    {
+     "name": "hours",
+     "required": false,
+     "type": {
+      "kind": "int",
+      "min": 1,
+      "max": 8760
+     }
+    },
+    {
+     "name": "top",
+     "required": false,
+     "type": {
+      "kind": "int",
+      "min": 1,
+      "max": 200
+     }
+    }
+   ]
+  },
+  {
+   "name": "battery",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": true,
+   "args": []
+  },
+  {
+   "name": "cpu",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": true,
+   "args": [
+    {
+     "name": "hours",
+     "required": false,
+     "type": {
+      "kind": "int",
+      "min": 1,
+      "max": 8760
+     }
+    },
+    {
+     "name": "days",
+     "required": false,
+     "type": {
+      "kind": "int",
+      "min": 1,
+      "max": 365
+     }
+    },
+    {
+     "name": "top",
+     "required": false,
+     "type": {
+      "kind": "int",
+      "min": 1,
+      "max": 200
+     }
+    },
+    {
+     "name": "resource",
+     "required": false,
+     "type": {
+      "kind": "enum",
+      "values": [
+       "cpu",
+       "io",
+       "lw",
+       "en",
+       "mem",
+       "churn",
+       "all"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "device",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": true,
+   "args": []
+  },
+  {
+   "name": "tcc",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": true,
+   "args": [
+    {
+     "name": "hours",
+     "required": false,
+     "type": {
+      "kind": "int",
+      "min": 1,
+      "max": 8760
+     }
+    }
+   ]
+  },
+  {
+   "name": "tokens",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": true,
+   "args": [
+    {
+     "name": "since",
+     "required": false,
+     "type": {
+      "kind": "seconds",
+      "min": 1,
+      "max": 31536000
+     }
+    },
+    {
+     "name": "by",
+     "required": false,
+     "type": {
+      "kind": "enum",
+      "values": [
+       "model",
+       "machine",
+       "source",
+       "project",
+       "day"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "approval",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": []
+  },
+  {
+   "name": "job",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "job",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "job"
+     }
+    }
+   ]
+  },
+  {
+   "name": "job.wait",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "job",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "job"
+     }
+    },
+    {
+     "name": "timeout",
+     "required": false,
+     "type": {
+      "kind": "seconds",
+      "min": 1,
+      "max": 3600
+     }
+    }
+   ]
+  },
+  {
+   "name": "app",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "app",
+     "required": false,
+     "type": {
+      "kind": "id",
+      "of": "catalogue"
+     }
+    }
+   ]
+  },
+  {
+   "name": "update",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": []
+  },
+  {
+   "name": "survive",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": []
+  },
+  {
+   "name": "apply",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "plan",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "plan"
+     }
+    },
+    {
+     "name": "deadline",
+     "required": false,
+     "type": {
+      "kind": "seconds",
+      "min": 30,
+      "max": 3600
+     }
+    }
+   ]
+  },
+  {
+   "name": "module.repair",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "module",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "module"
+     }
+    },
+    {
+     "name": "deadline",
+     "required": false,
+     "type": {
+      "kind": "seconds",
+      "min": 30,
+      "max": 3600
+     }
+    }
+   ]
+  },
+  {
+   "name": "confirm",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "txn",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "txn"
+     }
+    }
+   ]
+  },
+  {
+   "name": "svc.start",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "row",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "row"
+     }
+    }
+   ]
+  },
+  {
+   "name": "svc.stop",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "row",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "row"
+     }
+    }
+   ]
+  },
+  {
+   "name": "svc.restart",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "row",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "row"
+     }
+    }
+   ]
+  },
+  {
+   "name": "app.install",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "app",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "catalogue"
+     }
+    }
+   ]
+  },
+  {
+   "name": "app.upgrade",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "app",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "catalogue"
+     }
+    }
+   ]
+  },
+  {
+   "name": "app.start",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "app",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "catalogue"
+     }
+    }
+   ]
+  },
+  {
+   "name": "app.stop",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "app",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "catalogue"
+     }
+    }
+   ]
+  },
+  {
+   "name": "model.pull",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "model",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "model"
+     }
+    }
+   ]
+  },
+  {
+   "name": "survive.pre",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": []
+  },
+  {
+   "name": "update.apply",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": []
+  },
+  {
+   "name": "update.rollback",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "accept_as_is",
+     "required": false,
+     "type": {
+      "kind": "bool"
+     }
+    }
+   ]
+  },
+  {
+   "name": "expose.tailnet",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "app",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "catalogue"
+     }
+    },
+    {
+     "name": "via",
+     "required": false,
+     "type": {
+      "kind": "enum",
+      "values": [
+       "tailnet",
+       "local"
+      ]
+     }
+    },
+    {
+     "name": "deadline",
+     "required": false,
+     "type": {
+      "kind": "seconds",
+      "min": 30,
+      "max": 3600
+     }
+    }
+   ]
+  },
+  {
+   "name": "expose.off",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "app",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "catalogue"
+     }
+    }
+   ]
+  },
+  {
+   "name": "dashboard.link",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard_sign_in"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": []
+  },
+  {
+   "name": "apple.signin",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": []
+  },
+  {
+   "name": "apple.signin.allow",
+   "tier": 2,
+   "mcp": "destructive",
+   "surfaces": [
+    "cli",
+    "dashboard",
+    "by_hand"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "popup",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "popup"
+     }
+    }
+   ]
+  },
+  {
+   "name": "apple.signin.deny",
+   "tier": 2,
+   "mcp": "destructive",
+   "surfaces": [
+    "cli",
+    "dashboard",
+    "by_hand"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "popup",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "popup"
+     }
+    }
+   ]
+  },
+  {
+   "name": "approval.ok",
+   "tier": 2,
+   "mcp": "destructive",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "delegate"
+   ],
+   "person_only": true,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "approval",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "approval"
+     }
+    }
+   ]
+  },
+  {
+   "name": "setup.apply",
+   "tier": 2,
+   "mcp": "destructive",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "preset",
+     "required": true,
+     "type": {
+      "kind": "enum",
+      "values": [
+       "server",
+       "shared",
+       "personal"
+      ]
+     }
+    },
+    {
+     "name": "filevault",
+     "required": true,
+     "type": {
+      "kind": "enum",
+      "values": [
+       "on",
+       "off",
+       "keep"
+      ]
+     }
+    },
+    {
+     "name": "name",
+     "required": false,
+     "type": {
+      "kind": "id",
+      "of": "host"
+     }
+    },
+    {
+     "name": "laptop_use",
+     "required": false,
+     "type": {
+      "kind": "enum",
+      "values": [
+       "stationary",
+       "portable"
+      ]
+     }
+    },
+    {
+     "name": "update_auto",
+     "required": false,
+     "type": {
+      "kind": "enum",
+      "values": [
+       "apply",
+       "off"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "app.remove",
+   "tier": 2,
+   "mcp": "destructive",
+   "surfaces": [
+    "cli",
+    "mcp",
+    "dashboard"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "app",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "catalogue"
+     }
+    },
+    {
+     "name": "purge",
+     "required": false,
+     "type": {
+      "kind": "bool"
+     }
+    }
+   ]
+  },
+  {
+   "name": "app.isolate",
+   "tier": 2,
+   "mcp": "destructive",
+   "surfaces": [
+    "cli"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "app",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "catalogue"
+     }
+    }
+   ]
+  },
+  {
+   "name": "expose.lan",
+   "tier": 2,
+   "mcp": "destructive",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "app",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "catalogue"
+     }
+    }
+   ]
+  },
+  {
+   "name": "approval.passphrase.set",
+   "tier": 2,
+   "mcp": "destructive",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": true,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "first_setup",
+     "required": false,
+     "type": {
+      "kind": "bool"
+     }
+    }
+   ]
+  },
+  {
+   "name": "approval.reset",
+   "tier": 2,
+   "mcp": "destructive",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": true,
+   "cli_local": false,
+   "args": []
+  },
+  {
+   "name": "approval.delegate.add",
+   "tier": 2,
+   "mcp": "destructive",
+   "surfaces": [
+    "cli"
+   ],
+   "person_only": true,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "name",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "delegate"
+     }
+    },
+    {
+     "name": "scope",
+     "required": false,
+     "type": {
+      "kind": "id",
+      "of": "scope"
+     }
+    },
+    {
+     "name": "until",
+     "required": false,
+     "type": {
+      "kind": "seconds",
+      "min": 1,
+      "max": 31536000
+     }
+    }
+   ]
+  },
+  {
+   "name": "approval.delegate.remove",
+   "tier": 2,
+   "mcp": "destructive",
+   "surfaces": [
+    "cli"
+   ],
+   "person_only": true,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "name",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "delegate"
+     }
+    }
+   ]
+  },
+  {
+   "name": "lifeboat.arm",
+   "tier": 2,
+   "mcp": "destructive",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": []
+  },
+  {
+   "name": "lifeboat.disarm",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": []
+  },
+  {
+   "name": "vm.shutdown",
+   "tier": 2,
+   "mcp": "destructive",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "slot",
+     "required": true,
+     "type": {
+      "kind": "enum",
+      "values": [
+       "1",
+       "2"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "uninstall",
+   "tier": 2,
+   "mcp": "destructive",
+   "surfaces": [
+    "cli"
+   ],
+   "person_only": false,
+   "cli_local": true,
+   "args": [
+    {
+     "name": "dry_run",
+     "required": false,
+     "type": {
+      "kind": "bool"
+     }
+    },
+    {
+     "name": "purge",
+     "required": false,
+     "type": {
+      "kind": "bool"
+     }
+    },
+    {
+     "name": "keep_settings",
+     "required": false,
+     "type": {
+      "kind": "bool"
+     }
+    }
+   ]
+  },
+  {
+   "name": "needs",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "need",
+     "required": false,
+     "type": {
+      "kind": "id",
+      "of": "need"
+     }
+    }
+   ]
+  },
+  {
+   "name": "needs.set",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "need",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "need"
+     }
+    },
+    {
+     "name": "answer",
+     "required": true,
+     "type": {
+      "kind": "enum",
+      "values": [
+       "ours",
+       "yours",
+       "off"
+      ]
+     }
+    },
+    {
+     "name": "tool",
+     "required": false,
+     "type": {
+      "kind": "id",
+      "of": "tool"
+     }
+    }
+   ]
+  },
+  {
+   "name": "prefs",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "pref",
+     "required": false,
+     "type": {
+      "kind": "id",
+      "of": "pref"
+     }
+    }
+   ]
+  },
+  {
+   "name": "prefs.set",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "pref",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "pref"
+     }
+    },
+    {
+     "name": "value",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "prefvalue"
+     }
+    }
+   ]
+  },
+  {
+   "name": "secret",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "secret",
+     "required": false,
+     "type": {
+      "kind": "id",
+      "of": "secret"
+     }
+    }
+   ]
+  },
+  {
+   "name": "secret.check",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "secret",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "secret"
+     }
+    },
+    {
+     "name": "value",
+     "required": true,
+     "type": {
+      "kind": "secret_bytes",
+      "max": 8192
+     }
+    }
+   ]
+  },
+  {
+   "name": "secret.redact",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "text",
+     "required": true,
+     "type": {
+      "kind": "secret_bytes",
+      "max": 24576
+     }
+    }
+   ]
+  },
+  {
+   "name": "secret.scan",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": true,
+   "args": [
+    {
+     "name": "staged",
+     "required": false,
+     "type": {
+      "kind": "bool"
+     }
+    }
+   ]
+  },
+  {
+   "name": "secret.add",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "secret",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "secret"
+     }
+    },
+    {
+     "name": "value",
+     "required": true,
+     "type": {
+      "kind": "secret_bytes",
+      "max": 8192
+     }
+    },
+    {
+     "name": "weak",
+     "required": false,
+     "type": {
+      "kind": "bool"
+     }
+    }
+   ]
+  },
+  {
+   "name": "secret.rotate",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "secret",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "secret"
+     }
+    },
+    {
+     "name": "value",
+     "required": true,
+     "type": {
+      "kind": "secret_bytes",
+      "max": 8192
+     }
+    },
+    {
+     "name": "weak",
+     "required": false,
+     "type": {
+      "kind": "bool"
+     }
+    }
+   ]
+  },
+  {
+   "name": "secret.remove",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "secret",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "secret"
+     }
+    }
+   ]
+  },
+  {
+   "name": "secret.grant",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "secret",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "secret"
+     }
+    },
+    {
+     "name": "subject",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "subject"
+     }
+    }
+   ]
+  },
+  {
+   "name": "secret.revoke",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "secret",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "secret"
+     }
+    },
+    {
+     "name": "subject",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "subject"
+     }
+    }
+   ]
+  },
+  {
+   "name": "secret.resolve",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "secret",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "secret"
+     }
+    },
+    {
+     "name": "subject",
+     "required": false,
+     "type": {
+      "kind": "id",
+      "of": "subject"
+     }
+    }
+   ]
+  },
+  {
+   "name": "disk",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": []
+  },
+  {
+   "name": "disk.proposals",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": []
+  },
+  {
+   "name": "disk.rubric",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": []
+  },
+  {
+   "name": "disk.rubric.set",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "rubric",
+     "required": true,
+     "type": {
+      "kind": "json_object",
+      "max": 32768
+     }
+    }
+   ]
+  },
+  {
+   "name": "disk.mark",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "place",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "place"
+     }
+    },
+    {
+     "name": "mark",
+     "required": true,
+     "type": {
+      "kind": "enum",
+      "values": [
+       "keep",
+       "expendable",
+       "clear"
+      ]
+     }
+    },
+    {
+     "name": "for",
+     "required": false,
+     "type": {
+      "kind": "seconds",
+      "min": 3600,
+      "max": 31622400
+     }
+    },
+    {
+     "name": "why",
+     "required": false,
+     "type": {
+      "kind": "id",
+      "of": "note"
+     }
+    }
+   ]
+  },
+  {
+   "name": "disk.clean",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "class",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "diskclass"
+     }
+    },
+    {
+     "name": "place",
+     "required": false,
+     "type": {
+      "kind": "id",
+      "of": "place"
+     }
+    },
+    {
+     "name": "dry_run",
+     "required": false,
+     "type": {
+      "kind": "bool"
+     }
+    },
+    {
+     "name": "step",
+     "required": false,
+     "type": {
+      "kind": "enum",
+      "values": [
+       "whole",
+       "incremental"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "disk.tm.exclude",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "place",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "place"
+     }
+    },
+    {
+     "name": "dry_run",
+     "required": false,
+     "type": {
+      "kind": "bool"
+     }
+    }
+   ]
+  },
+  {
+   "name": "disk.tm.include",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "place",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "place"
+     }
+    },
+    {
+     "name": "dry_run",
+     "required": false,
+     "type": {
+      "kind": "bool"
+     }
+    }
+   ]
+  },
+  {
+   "name": "spotlight.exclude",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "place",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "place"
+     }
+    },
+    {
+     "name": "dry_run",
+     "required": false,
+     "type": {
+      "kind": "bool"
+     }
+    }
+   ]
+  },
+  {
+   "name": "spotlight.include",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "place",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "place"
+     }
+    },
+    {
+     "name": "dry_run",
+     "required": false,
+     "type": {
+      "kind": "bool"
+     }
+    }
+   ]
+  },
+  {
+   "name": "room",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": []
+  },
+  {
+   "name": "plugin",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "plugin",
+     "required": false,
+     "type": {
+      "kind": "id",
+      "of": "plugin"
+     }
+    }
+   ]
+  },
+  {
+   "name": "plugin.record",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "plugin",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "plugin"
+     }
+    },
+    {
+     "name": "version",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "version"
+     }
+    },
+    {
+     "name": "sha256",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "sha256"
+     }
+    },
+    {
+     "name": "source",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "source"
+     }
+    },
+    {
+     "name": "touches_sha256",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "sha256"
+     }
+    }
+   ]
+  },
+  {
+   "name": "plugin.forget",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "plugin",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "plugin"
+     }
+    },
+    {
+     "name": "purge",
+     "required": false,
+     "type": {
+      "kind": "bool"
+     }
+    }
+   ]
+  },
+  {
+   "name": "plugin.trust",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "source",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "source"
+     }
+    }
+   ]
+  },
+  {
+   "name": "plugin.untrust",
+   "tier": 1,
+   "mcp": "write",
+   "surfaces": [
+    "cli"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "source",
+     "required": true,
+     "type": {
+      "kind": "id",
+      "of": "source"
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,23 @@
+name = "name"
+summary = "Give the Mac a stable name, <name>.local: LocalHostName from the person's answer (Server sets it, Shared only reports)."
+presets = ["server", "shared", "personal"]
+opt_in_presets = ["personal"]  # under personal it runs only when the owner sets allow.name on (docs/parts/profiles.md)
+platforms = ["macos"]
+chassis = ["desktop", "laptop"]
+changes = "setting"              # it changes an OS setting: Tier 2, a person approves (docs/history/architecture-v0.1.md section 2)
+lockout_risk = false              # the <name>.local address changes: tell the person before they apply
+
+[grants]
+root = true        # scutil --set needs root
+
+[footprint]
+scutil = ["LocalHostName"]        # ComputerName and HostName are left alone
+files = ["{state}/modules/name/prior", "{state}/modules/name/want"]
+plists = []
+
+[commands]
+apply = "apply.sh"
+verify = "verify.sh"
+remove = "remove.sh"
+plan = "plan.sh"
+restore = "restore.sh"

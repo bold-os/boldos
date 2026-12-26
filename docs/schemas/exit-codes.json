@@ -1,0 +1,96 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:boldos:schema:exit-codes",
+ "title": "Exit codes. There is no exit 1. x-command-codes: the codes only room, slot, vm run, sim run and browser run give.",
+ "type": "integer",
+ "enum": [
+  0,
+  2,
+  3,
+  4,
+  5,
+  6,
+  64,
+  70
+ ],
+ "x-codes": [
+  {
+   "code": 0,
+   "name": "ok",
+   "meaning": "Done. For a change: every verify line for it is green."
+  },
+  {
+   "code": 2,
+   "name": "verify_failed",
+   "meaning": "At least one verify line is red."
+  },
+  {
+   "code": 3,
+   "name": "needs_human",
+   "meaning": "A human step is needed. The envelope holds ask_user."
+  },
+  {
+   "code": 4,
+   "name": "refused_by_policy",
+   "meaning": "A tier or policy rule refused the call."
+  },
+  {
+   "code": 5,
+   "name": "state_conflict",
+   "meaning": "The facts moved: a stale plan or a held lock."
+  },
+  {
+   "code": 6,
+   "name": "helper_unreachable",
+   "meaning": "The helper socket did not answer."
+  },
+  {
+   "code": 64,
+   "name": "usage",
+   "meaning": "The command line or the verb arguments are wrong."
+  },
+  {
+   "code": 70,
+   "name": "internal",
+   "meaning": "An unexpected internal error. Never exit 1."
+  }
+ ],
+ "x-command-codes": [
+  {
+   "command": "slot",
+   "code": "75",
+   "name": "no slot",
+   "meaning": "No slot came before --timeout; nothing ran. Otherwise slot exits with CMD's own code."
+  },
+  {
+   "command": "vm run",
+   "code": "75",
+   "name": "no VM slot",
+   "meaning": "No VM slot came before --timeout; nothing ran. Otherwise vm run exits with CMD's own code."
+  },
+  {
+   "command": "sim run",
+   "code": "124",
+   "name": "timeout",
+   "meaning": "CMD ran past --timeout and was stopped. Otherwise sim run exits with CMD's own code."
+  },
+  {
+   "command": "sim run",
+   "code": "128+n",
+   "name": "signal",
+   "meaning": "CMD died of signal n, or the run was stopped by signal n."
+  },
+  {
+   "command": "browser run",
+   "code": "124",
+   "name": "timeout",
+   "meaning": "CMD ran past --timeout and was stopped. Otherwise browser run exits with CMD's own code."
+  },
+  {
+   "command": "browser run",
+   "code": "128+n",
+   "name": "signal",
+   "meaning": "CMD died of signal n, or the run was stopped by signal n."
+  }
+ ]
+}

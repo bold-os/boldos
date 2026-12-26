@@ -1,0 +1,118 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:boldos:schema:needs",
+ "title": "The needs list, catalog/needs.json, built into bold-helperd (docs/parts/needs.md)",
+ "type": "object",
+ "properties": {
+  "format": {
+   "type": "integer",
+   "const": 1,
+   "description": "The format."
+  },
+  "needs": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$",
+      "description": "The need id (needs.set's need)."
+     },
+     "name": {
+      "type": "string",
+      "description": "The display name."
+     },
+     "summary": {
+      "type": "string",
+      "description": "One line."
+     },
+     "defends": {
+      "type": "boolean",
+      "description": "Turning it off lowers the Mac's defences: needs.set <need> off is asked (Tier 2)."
+     },
+     "tools": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string",
+         "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$",
+         "description": "The tool id (needs.set's tool)."
+        },
+        "name": {
+         "type": "string",
+         "description": "The display name."
+        },
+        "detect": {
+         "oneOf": [
+          {
+           "type": "null"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "module": {
+             "type": "string",
+             "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$",
+             "description": "A verify_only module that runs as the owner."
+            },
+            "check": {
+             "type": "string",
+             "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$",
+             "description": "The check of that module; a got of absent, none, n/a, no, unset, unknown or missing means not there."
+            }
+           },
+           "required": [
+            "module",
+            "check"
+           ],
+           "additionalProperties": false
+          }
+         ],
+         "description": "How BoldOS sees the owner's copy; null: the tool cannot be yours."
+        },
+        "checks": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         },
+         "description": "More checks of the detector module that must not be red after a swap to yours."
+        },
+        "app": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$",
+         "description": "The catalogue app that makes the tool ours; null: BoldOS cannot install it, so ours is refused."
+        }
+       },
+       "required": [
+        "id",
+        "name"
+       ],
+       "additionalProperties": false
+      },
+      "description": "The tools that can answer it, in the order a default answer picks them."
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "summary",
+     "defends",
+     "tools"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Each need, in the order boldos needs lists them."
+  }
+ },
+ "required": [
+  "format",
+  "needs"
+ ],
+ "additionalProperties": false
+}

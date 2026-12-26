@@ -1,0 +1,28 @@
+[package]
+name = "bold-lifeboat-contract"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "What bold-helperd shares with the lifeboat: the rules file parser, the swap reserve, and two constants"
+license = "AGPL-3.0-only"
+
+# Split out of bold-lifeboat (docs/roadmap.md, milestone 1) so that bold-helperd and bold-helper-core depend on this
+# and not on the whole lifeboat. std and bold-proto (json, as before in bold-lifeboat). No third-party crate.
+[dependencies]
+bold-proto = { path = "../bold-proto" }
+
+# The moved unit tests ask for the effective uid (bold_sys::euid), as they did in bold-lifeboat. Tests only.
+[dev-dependencies]
+bold-sys = { path = "../bold-sys" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# A print macro panics when the write fails (a full disk, a closed pipe). Use bold_proto::quiet.
+[lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"
+
+[lib]
+name = "bold_lifeboat_contract"
+path = "src/lib.rs"

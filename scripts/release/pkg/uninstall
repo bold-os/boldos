@@ -1,0 +1,861 @@
+#!/bin/sh
+# uninstall (docs/history/architecture-v0.1.md section 12, "Uninstall"). Works from receipts only.
+#
+#   uninstall [--dry-run] [--purge] [--keep-settings] [--yes] [--leave-accounts]
+#
+#   --dry-run        print every step as "would ...", change nothing, exit 0
+#   (default)        keep data: /var/boldos, the state data root, the event logs, audit and install.jsonl stay,
+#                    owned by root once the role users are gone. The last line prints their path and size.
+#   --purge          delete that data as well. It shows the size, then asks (or takes --yes). The secrets vault
+#                    (<state>/vault, root 0700) is data: a plain uninstall keeps it, only --purge deletes it.
+#   --keep-settings  do not run the modules' `remove` and keep the Spotlight exclusions BoldOS made (the OS settings
+#                    stay as BoldOS set them)
+#   --leave-accounts go on when macOS refuses the role-account deletes (step 1c) and leave those accounts. It does
+#                    not keep an account: each delete is still tried, and where macOS allows it (Terminal at the
+#                    Mac with the right granted, for example) the users go. The group delete is tried in step 7.
+#
+# Order: refuse while a change is in flight, lift the lifeboat's demotions, boot out the labels, stop what is left of
+# the role users' processes, delete the role accounts (1c: early, while this script and the CLI still exist), the
+# Spotlight exclusions BoldOS made (1d: while bold-mdexclude still exists), apps and components, the owner's agent
+# skill and block (1e: as the owner, while the CLI still exists), the tailnet doors and Time Machine exclusions BoldOS made
+# (1f: while bold-sup still exists), modules' remove in reverse order, plists, the CLI link,
+# the payload, directories, the group, pkgutil --forget, the receipts. A receipt goes when its step is done, so a second run resumes.
+# `sudo boldos uninstall` (the CLI) runs this as root with BOLD_REAL_INSTALL=1.
+#
+# Exit: 0 done; 75 an update or a settings change is in flight (its dead-man is loaded; nothing removed, try later);
+# 3 needs a person: macOS refused the account deletes (step 1c: nothing removed and BoldOS started again, or with
+# --leave-accounts everything else removed), or a module had no remove script (its receipt stays);
+# 1 a step failed and the run stopped there (receipts for what is left are kept); 2, 64, 66, 77 refusals.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lib.sh
+. "$here/lib.sh"
+
+dry=0; purge=0; keep_settings=0; yes=0; leave=0
+for a in "$@"; do
+  case "$a" in
+    --dry-run) dry=1 ;;
+    --purge) purge=1 ;;
+    --keep-settings) keep_settings=1 ;;
+    --yes) yes=1 ;;
+    --leave-accounts) leave=1 ;;
+    *) die 64 "unknown option $a (--dry-run --purge --keep-settings --yes --leave-accounts)" ;;
+  esac
+done
+[ "$dry" = 1 ] || guard_write
+R="$AS/receipts"
+[ -d "$R" ] || die 66 "no receipts under $RAS: nothing to uninstall"
+TAB=$(printf '\t')
+TMUTIL=/usr/bin/tmutil; [ -z "$DR" ] || TMUTIL="$DR/usr/bin/tmutil"
+
+# safe_path (lib.sh): never delete outside BoldOS's own paths, even if a receipt says so.
+
+# act <description> <command...>: say it in a dry run; do it, log it and stop on failure otherwise.
+act() {
+  _d=$1; shift
+  if [ "$dry" = 1 ]; then echo "would $_d"; return 0; fi
+  echo "$_d"
+  if "$@"; then
+    ev info "uninstall: $_d" '{"step":"uninstall","state":"ok"}'
+  else
+    ev error "uninstall: $_d failed" '{"step":"uninstall","state":"failed"}'
+    echo "boldos-pkg: '$_d' failed; stopping. Receipts for what is left are kept." >&2
+    exit 1
+  fi
+}
+
+# try <description> <command...>: like act, but a failure is logged and returned, not fatal. Only the account
+# deletes use it: macOS 27 refuses them for root (step 7), and the rest of the uninstall must still run.
+try() {
+  _d=$1; shift
+  if [ "$dry" = 1 ]; then echo "would $_d"; return 0; fi
+  echo "$_d"
+  if "$@"; then
+    ev info "uninstall: $_d" '{"step":"uninstall","state":"ok"}'
+    return 0
+  fi
+  ev error "uninstall: $_d failed; its receipt is kept" '{"step":"uninstall","state":"failed","kept":true}'
+  echo "boldos-pkg: '$_d' failed; going on. Its receipt is kept." >&2
+  return 1
+}
+
+# maybe_loaded <domain/label>: only launchctl's 113 ("no such service") means absent. Any other failure (launchd slow,
+# a domain that answers oddly) counts as loaded, so the job is booted out and not deleted under a live process
+# (review round 4 #21 / round 5, 2026-12-14).
+# boot_out <domain/label>: a boot-out that fails is fine when launchd now says the job is gone (113): maybe_loaded can
+# count an absent job as loaded after an odd answer, and its boot-out then fails (review round 7, 2026-12-14).
+boot_out() {
+  launchctl bootout "$1" && return 0
+  launchctl print "$1" > /dev/null 2>&1
+  [ $? = 113 ]
+}
+
+# root_tree_stop: take the root supervisor's rows down BEFORE its boot-out. A boot-out alone does not: bold-sup exits
+# 143 on SIGTERM and leaves its rows running (boldos/src/daemon.rs), and the battery controller would turn charging off
+# again after this script put it on. `bold-sup shutdown` stops every row (SIGTERM, then the stop grace; the controller
+# turns charging on as it stops) and waits. Then bold-power turns charging on once more, while the binary still exists:
+# it is the last act whatever the shutdown said (--keep-settings never runs the battery module's remove). Never fatal.
+root_tree_stop() {
+  if [ -x "$DR$RLIB/bin/bold-sup" ]; then
+    "$DR$RLIB/bin/bold-sup" shutdown --json --namespace "$NAMESPACE" --tree root --state "$RROOT" --root "$RROOT" > /dev/null 2>&1 ||
+      echo "boldos-pkg: the root supervisor did not confirm that its rows stopped; going on" >&2
+  fi
+  if [ -x "$DR$RLIB/bin/bold-power" ]; then
+    "$DR$RLIB/bin/bold-power" charge set on > /dev/null 2>&1 || true
+  fi
+  return 0
+}
+
+# apps_tree_stop: the same for the apps tree (co.boldos.appsupd): its rows are the apps' own, each as its pool user, and
+# a boot-out alone would leave them running. No charging to put back. Never fatal.
+apps_tree_stop() {
+  if [ -x "$DR$RLIB/bin/bold-sup" ]; then
+    "$DR$RLIB/bin/bold-sup" shutdown --json --namespace "$NAMESPACE" --tree apps --state "$RAPPS" --root "$RAPPS" > /dev/null 2>&1 ||
+      echo "boldos-pkg: the apps supervisor did not confirm that its rows stopped; going on" >&2
+  fi
+  return 0
+}
+
+maybe_loaded() {
+  launchctl print "$1" > /dev/null 2>&1; _ml=$?
+  [ "$_ml" = 113 ] && return 1
+  [ "$_ml" = 0 ] || echo "launchctl print $1 failed ($_ml): treating it as loaded" >&2
+  return 0
+}
+
+drop_receipt() { [ "$dry" = 1 ] || rm -f "$1"; }
+rm_path() { safe_path "$1" && rm -rf "$DR$1"; }
+# reown_tree <path>: the whole kept tree goes to root:wheel with no group write and nothing for others
+# (dirs end up 0750). The role users are about to go, so their numeric ids must not own anything.
+# Never a hard-linked file or a symlink's target (tree_paths, lib.sh; review round 4, 2026-12-14).
+reown_tree() {
+  [ -L "$1" ] && { echo "refusing to reown a symlink: ${1#"$DR"}" >&2; return 1; }
+  if [ -n "$DR" ]; then
+    printf 'reown root:wheel %s\n' "${1#"$DR"}" >> "$DR/.meta.log"
+    tree_paths "$1" env DR="$DR" sh -c 'for p; do printf "reown-path %s\n" "${p#"$DR"}"; done' _ >> "$DR/.meta.log"
+  else
+    tree_paths "$1" chmod -h g-w,o-rwx && tree_paths "$1" chown -h root:wheel
+  fi
+}
+mb() { du -sk "$1" 2>/dev/null | awk '{printf "%d MB", $1/1024}'; }
+
+# ---- 0. a purge shows its size first and asks
+kept_dirs=$(for f in "$R"/dir-*.json; do [ -f "$f" ] && [ -n "$(rget "$f" keep)" ] && rget "$f" path; done)
+if [ "$purge" = 1 ] && [ "$dry" = 0 ]; then
+  echo "--purge deletes user data:"
+  printf '%s\n' "$kept_dirs" | while IFS= read -r d; do [ -n "$d" ] && echo "  $d ($(mb "$DR$d"))"; done
+  if [ -d "$AS/vault" ]; then echo "  $RAS/vault (the secrets vault: every stored API key)"; fi
+  if [ "$yes" != 1 ]; then
+    [ -t 0 ] || die 2 "--purge needs --yes when there is no terminal"
+    printf 'type "purge" to delete it: '; read -r ans
+    [ "$ans" = purge ] || die 2 "not confirmed; nothing changed"
+  fi
+fi
+
+# ---- 0a. no uninstall while an update or a module change is in flight. Its dead-man (a LaunchDaemon) is loaded until
+# it ends; booted out mid-flight, the switch is left half done, and loaded again later it fires at once (it runs at load).
+# Found by review round 2, 2026-12-14 (the uninstall deleted its fire script under a live job).
+# It is checked again once helperd is booted out (step 1): an update can arm during the lift wait (review round 3).
+# Both namespaces (names.sh, OLD_NAMESPACE): a Mac installed before 2026-12-16 that was never moved has the old labels.
+in_flight() {
+  for ns in "$NAMESPACE" "$OLD_NAMESPACE"; do
+    for l in deadman deadman.update; do
+      if maybe_loaded "system/$ns.$l"; then
+        ev warn "uninstall: refused, $ns.$l is loaded" '{"step":"uninstall","state":"change_in_flight"}'
+        echo "An update or a settings change is still in progress ($ns.$l is loaded). Nothing is removed." >&2
+        echo "Wait for it to end (boldos status shows the update state), then run the uninstall again." >&2
+        return 0
+      fi
+    done
+  done
+  return 1
+}
+if in_flight; then exit 75; fi
+
+# put_back: the Mac as it was before this run: the owner's lifeboat rules, then every label this run booted out,
+# first started first. It runs on EVERY exit between 0b and the account gate (1c), by a trap: a run that failed in
+# 1a used to leave the services booted out and the rules dry run, and a second run then saved those dry-run rules as
+# the owner's (review round 3, 2026-12-14). Sets restored=0 when something could not be put back.
+booted=""
+restored=1
+put_back() {
+  [ "$dry" = 0 ] || return 0
+  if [ -f "$LB/rules.json.pre-uninstall" ]; then
+    mv -f "$LB/rules.json.pre-uninstall" "$LB/rules.json" || restored=0
+  fi
+  for ns in "$NAMESPACE" "$OLD_NAMESPACE"; do
+    for label in $LABELS; do
+      case " $booted " in *" $ns.$label "*) ;; *) continue ;; esac
+      # a daemon whose account this run deleted cannot run: loading it again would respawn it in a loop (review round 4)
+      case "$label:${deleted:-}" in web:*_boldweb*|supd:*_boldsvc*) restored=0; continue ;; esac
+      p="$DR/Library/LaunchDaemons/$ns.$label.plist"
+      launchctl bootstrap system "$p" 2>/dev/null || launchctl print "system/$ns.$label" > /dev/null 2>&1 || restored=0
+    done
+  done
+  booted=""
+}
+trap 'put_back' EXIT
+
+# ---- 0b. lift the lifeboat's demotions before it goes. A stopped lifeboat leaves them in place (docs/parts/lifeboat.md,
+# "Demotion and escalation"), and step 6 deletes its ledger: a held agent or swarm shell, and every child it forks
+# later, would stay in the background band for good (found by review, 2026-12-14). Dry-run rules make it lift every
+# entry at its next poll (it re-reads the file when its inode or mtime changes); wait for status.json "demoted":0.
+# The wait covers one runaway window (runaway_window_s, 30 s) plus a poll: a lifeboat before 0.1.51 lifts only at the
+# end of a window (found by review round 2, 2026-12-14; it was 25 s). The owner's rules are kept in rules.json.pre-uninstall
+# so a stop at the account deletes (1c) can put them back.
+LB="$AS/lifeboat"
+lift_wait=45
+[ -n "$DR" ] && lift_wait=${BOLD_TEST_LIFT_WAIT:-0}
+# The text is disarmed_rules in crates/bold-helperd/src/lifeboat.rs (its test reads the printf below).
+dry_rules() {
+  # a copy left by an earlier run that was killed is the owner's: never overwrite it with this run's dry-run rules
+  if [ ! -f "$LB/rules.json.pre-uninstall" ]; then cp -p "$LB/rules.json" "$LB/rules.json.pre-uninstall" || return 1; fi
+  _svc=$(uid_of _boldsvc)
+  printf '{"v":1,"mode":"dry-run","last_resort":"dry-run","uids":[%s]}\n' "${_svc:-}" > "$LB/rules.json.new" &&
+    chmod 0644 "$LB/rules.json.new" && mv -f "$LB/rules.json.new" "$LB/rules.json"
+}
+# the count only from a status.json written after our rules (an older one says nothing about the lift), else empty
+# A lifeboat since 0.1.52 names the rules file it last read ("rules_ino", the inode; this run's mv makes a new one);
+# an older one does not, and then the status must at least be newer than the rules.
+demoted_n() {
+  [ -f "$LB/status.json" ] || return 0
+  _ino=$(sed -n 's/.*"rules_ino":\([0-9][0-9]*\).*/\1/p' "$LB/status.json" | head -n 1)
+  if [ -n "$_ino" ]; then
+    [ "$_ino" = "$(stat -f %i "$LB/rules.json" 2>/dev/null)" ] || return 0
+  else
+    [ "$LB/status.json" -nt "$LB/rules.json" ] || return 0
+  fi
+  sed -n 's/.*"demoted":\([0-9][0-9]*\).*/\1/p' "$LB/status.json" 2>/dev/null | head -n 1
+}
+if [ -f "$LB/rules.json" ] && [ ! -L "$LB/rules.json" ]; then
+  act "set the lifeboat rules to dry run (it lifts its demotions)" dry_rules
+  if [ "$dry" = 0 ]; then
+    _i=0
+    if ! launchctl print "system/$NAMESPACE.lifeboat" > /dev/null 2>&1 &&
+      ! launchctl print "system/$OLD_NAMESPACE.lifeboat" > /dev/null 2>&1; then lift_wait=0; fi
+    while [ "$_i" -lt "$lift_wait" ] && [ "$(demoted_n)" != 0 ]; do sleep 1; _i=$((_i + 1)); done
+    n=$(demoted_n)
+    # the ledger is {"v":1,"demoted":[[pid,start_us,uid,kinds,at_us,pgid],...]} (bold-lifeboat demote.rs): not empty =
+    # an entry follows the bracket (the first version grepped "pid", which that format never holds; review round 4)
+    if [ -z "$n" ] && [ -s "$LB/demotions.json" ] && grep -q '"demoted":\[\[' "$LB/demotions.json"; then
+      ev warn "uninstall: the lift is not confirmed" '{"step":"uninstall","state":"demotions_unconfirmed"}'
+      echo "warning: the lifeboat did not confirm the lift of its demotions; processes it demoted stay in the background band until they exit" >&2
+    elif [ -n "$n" ] && [ "$n" != 0 ]; then
+      ev warn "uninstall: the lifeboat still holds $n demotions" '{"step":"uninstall","state":"demotions_left"}'
+      echo "warning: the lifeboat still holds $n demotions after ${lift_wait} s; those processes stay in the background band until they exit" >&2
+    fi
+  fi
+fi
+
+# ---- 1. boot out the labels, last started first. The lifeboat goes first, with or without a receipt: an update
+# from a release before 0.1.17 created its plist without one (crates/bold-helperd/src/plists.rs, CREATABLE).
+# The receipts and a receipt-less lifeboat plist stay until the account gate (1c) passes: a stop there loads the
+# booted-out labels again (found by review round 2, 2026-12-14: a stop left the Mac with no lifeboat until a restart).
+launchd_receipts=""
+for ns in "$NAMESPACE" "$OLD_NAMESPACE"; do
+  lb="$ns.lifeboat"
+  if [ ! -f "$R/launchd-$(slug "$lb").json" ] && maybe_loaded "system/$lb"; then
+    act "boot out $lb" boot_out "system/$lb" && booted="$booted $lb"
+  fi
+done
+# every loaded BoldOS daemon goes, with or without its receipt: a run that failed after the gate dropped the launchd
+# receipts with the plists still on disk, and a reboot loads them again (review round 4, 2026-12-14). Both namespaces.
+for ns in "$NAMESPACE" "$OLD_NAMESPACE"; do
+  for name in $(rev_labels); do
+    label="$ns.$name"
+    f="$R/launchd-$(slug "$label").json"
+    case " $booted " in *" $label "*) ;; *)
+      if maybe_loaded "system/$label"; then
+        if [ "$name" = rootsupd ] && [ "$ns" = "$NAMESPACE" ]; then act "stop the rows of the root supervisor" root_tree_stop; fi
+        if [ "$name" = appsupd ] && [ "$ns" = "$NAMESPACE" ]; then act "stop the rows of the apps supervisor" apps_tree_stop; fi
+        act "boot out $label" boot_out "system/$label" && booted="$booted $label"
+      fi ;;
+    esac
+    [ -f "$f" ] && launchd_receipts="$launchd_receipts $f"
+  done
+done
+# the battery module's own root daemon, from before the root supervisor tree (2026-12-18): it goes too (it turns charging back on
+# as it stops). Its plist is removed with the receipt-less ones below.
+for ns in "$NAMESPACE" "$OLD_NAMESPACE"; do
+  if maybe_loaded "system/$ns.battery"; then act "boot out $ns.battery" boot_out "system/$ns.battery"; fi
+done
+# helperd is gone now, so no new change can start; one that armed during the wait stops the run (the trap puts back)
+if [ "$dry" = 0 ] && in_flight; then exit 75; fi
+
+# ---- 1a. stop what is left of the role users' processes. A boot-out stops only what is still in the job: after an
+# update restarted the supervisor, its s6-supervise, s6-log and s6-fdholderd and the service rows (ollama serve) had
+# pid 1 as parent and kept running as _boldsvc after `bootout system/co.boldos.supd` (the test Mac, macOS 27, 0.1.42).
+# Every process a role user owns is BoldOS's, so they go by uid (never by name): SIGTERM, up to 10 s, then SIGKILL.
+# With a fake root nothing is signalled: the signal goes to $DR/.meta.log, and pgrep is whatever is first on PATH.
+stop_wait=10
+[ -n "$DR" ] && stop_wait=${BOLD_TEST_STOP_WAIT:-10}
+# uid_pids, signal_uid and stop_uid are in lib.sh (postinstall's namespace move uses them too).
+# The app user pool's users (lib.sh pool_users: each has a receipt helperd wrote) are stopped and deleted with them:
+# only this uninstall, at the Mac's screen, deletes them (helperd cannot on macOS 27; docs/parts/apps.md).
+pool=$(pool_users | tr "\n" " ")
+# Only the account BoldOS made (lib.sh account_uid): its uid in a BoldOS block, the uid and GeneratedUID its receipt
+# recorded, and no other user on that uid. Any other account under one of these names is not BoldOS's as recorded
+# (a macOS update moved it, or something else made it): it is never signalled, swept or deleted, its receipt stays,
+# and the run says so and exits 3 (docs/parts/pkg.md, "The account ids").
+odd=""
+# unread: accounts whose record dscl could not read (an error, not "no such record"); unswept: pool users whose temp
+# files could not all be removed. Neither is deleted, each keeps its receipt, and the run ends with exit 3.
+unread=""; unswept=""
+ours() {  # <name>: 0 and the uid in $uid when the live account is BoldOS's
+  _p=""; case " $pool " in *" $1 "*) _p=pool ;; esac
+  uid=$(account_uid "$1" "$R/user-$1.json" $_p) && return 0
+  case " $odd " in *" user-$1 "*) ;; *) odd="$odd user-$1" ;; esac
+  echo "not touched: $1 is not the account BoldOS recorded (uid $(uid_of "$1"); see receipts/user-$1.json)" >&2
+  return 1
+}
+# sweep_uid <uid>: a pool user's files in the temp dirs go (as root, find -x: never a link's target, never another
+# volume); the kept data it owns goes to root in step 7. With a fake root it is logged, not run.
+sweep_uid() {
+  # BOLD_TEST_SWEEP_FAIL=<uid>: with a fake root, that uid's sweep fails (a file find could not remove)
+  if [ -n "$DR" ]; then printf 'sweep uid %s\n' "$1" >> "$DR/.meta.log"; [ "${BOLD_TEST_SWEEP_FAIL:-}" != "$1" ]; return; fi
+  _sr=0
+  for _sd in /private/tmp /private/var/tmp /private/var/folders; do
+    [ -d "$_sd" ] && [ ! -L "$_sd" ] || continue
+    find -x "$_sd" -user "$1" -delete 2>/dev/null || _sr=1
+  done
+  return "$_sr"
+}
+for u in _boldsvc _boldlog _boldweb $pool; do
+  # only BoldOS's own account (its receipt): preinstall no longer guards the _boldlog name, so another account may hold it
+  [ -f "$R/user-$u.json" ] || continue
+  case "$(rec_state Users "$u")" in
+    absent) continue ;;
+    error) unread="$unread user-$u"; echo "not touched: $u could not be read from the directory" >&2; continue ;;
+  esac
+  ours "$u" || continue
+  if [ "$dry" = 1 ]; then echo "would stop the processes of $u"; continue; fi
+  n=$(uid_pids "$uid" | grep -c .)
+  if [ "$n" -gt 0 ]; then act "stop the processes of $u ($n)" stop_uid "$u" "$uid"; fi
+  case " $pool " in *" $u "*)
+    sweep_uid "$uid" || { unswept="$unswept user-$u"
+      echo "boldos-pkg: some files of $u (uid $uid) were not removed from the temp dirs: it is not deleted" >&2; } ;;
+  esac
+done
+
+# ---- 1c. the role accounts go now, while this script and the CLI still exist. Since macOS 27 a user delete needs the
+# TCC right to administer the computer for the RESPONSIBLE process (root is not enough; docs/architecture.md,
+# "Account deletes on macOS 27"): from Terminal at the Mac's screen macOS asks once; over ssh it refuses. A refusal
+# stops the run here (exit 3) with nothing else removed, so "run it again in Terminal" is true; --leave-accounts goes on.
+# Their processes are stopped (1a); the kept data they own goes to root in step 7.
+del_user() { dscl . -delete "/Users/$1" && [ "$(rec_state Users "$1")" = absent ]; }
+del_group() { dscl . -delete "/Groups/$1" && [ "$(rec_state Groups "$1")" = absent ]; }
+left=""
+deleted=""
+for u in $pool _boldlog _boldweb _boldsvc; do
+  f="$R/user-$u.json"
+  [ -f "$f" ] || continue
+  # the receipt goes only when the account is proven gone (dscl: no such record) or was deleted now
+  case "$(rec_state Users "$u")" in
+    absent) drop_receipt "$f"; continue ;;
+    error) case " $unread " in *" user-$u "*) ;; *) unread="$unread user-$u" ;; esac; continue ;;
+  esac
+  case " $odd $unread $unswept " in *" user-$u "*) continue ;; esac
+  ours "$u" 2>/dev/null || continue
+  try "delete user $u" del_user "$u" || { left="$left user-$u"; continue; }
+  [ "$dry" = 1 ] || deleted="$deleted $u"
+  drop_receipt "$f"
+done
+if [ "$dry" = 0 ] && [ -n "$left" ] && [ "$leave" = 0 ]; then
+  trap - EXIT
+  put_back
+  ev warn "uninstall: stopped, accounts refused:$left" '{"step":"uninstall","state":"accounts_refused"}'
+  echo "macOS refused to delete BoldOS's hidden accounts (eDSPermissionError). Since macOS 27 a user delete needs the"
+  echo "privacy right to administer the computer, and macOS can ask for it only on the Mac's screen."
+  if [ -n "$deleted" ]; then
+    # some accounts went before macOS refused another: BoldOS cannot run as before without them
+    echo "BoldOS is partly removed: the account(s)$deleted were deleted, so some of its services cannot run. To finish:"
+  elif [ "$restored" = 1 ]; then
+    echo "Nothing is removed: BoldOS runs again as before (its services and the lifeboat's rules are back). To finish:"
+  else
+    echo "Nothing else is removed, but BoldOS could not be fully started again; a restart of the Mac starts it. To finish:"
+  fi
+  echo "  1. On the Mac itself (at the screen, or by Screen Sharing), open Terminal."
+  echo "  2. Run: sudo boldos uninstall"
+  echo "  3. When macOS asks \"Terminal would like to administer your computer\", click Allow."
+  echo "Or remove everything else now and leave the accounts (hidden, owning nothing): sudo boldos uninstall --leave-accounts"
+  for a in $left; do echo "left: user ${a#user-}"; done
+  exit 3
+fi
+trap - EXIT
+# From here a pkg that follows a cut run must install, not update: without status.json it does (is_complete_install).
+[ "$dry" = 1 ] || act "remove $RAS/status.json" rm -f "$AS/status.json"
+for f in $launchd_receipts; do drop_receipt "$f"; done
+# the fire script's working copies of daemon plists (an interrupted fire leaves them; they are not *.plist)
+for ns in "$NAMESPACE" "$OLD_NAMESPACE"; do
+  for c in "$DR/Library/LaunchDaemons/$ns".*.plist.cur "$DR/Library/LaunchDaemons/$ns".*.plist.dm; do
+    [ -f "$c" ] && [ ! -L "$c" ] && act "remove ${c#"$DR"}" rm -f "$c"
+  done
+  for l in deadman deadman.update; do
+    [ -f "$DR/Library/LaunchDaemons/$ns.$l.plist" ] && act "remove /Library/LaunchDaemons/$ns.$l.plist" rm -f "$DR/Library/LaunchDaemons/$ns.$l.plist"
+  done
+  # a plist helperd made (the lifeboat, the root or apps supervisor) or a module wrote (the old battery daemon) has no plist receipt
+  for jn in lifeboat rootsupd appsupd battery; do
+    lb="$ns.$jn"
+    if [ ! -f "$R/plist-$(slug "$lb").json" ] && [ -f "$DR/Library/LaunchDaemons/$lb.plist" ]; then
+      act "remove /Library/LaunchDaemons/$lb.plist" rm -f "$DR/Library/LaunchDaemons/$lb.plist"
+    fi
+  done
+done
+
+# ---- 1d. the Spotlight exclusions BoldOS made (docs/parts/disk.md). helperd writes receipts/spotlight-<place>.json
+# before it adds a path, and only when the path was not in the list already. So a receipt names one entry BoldOS
+# added, and an entry the owner made (before BoldOS, or by hand) has no receipt and stays. They go on a plain uninstall
+# and on --purge: they are BoldOS's changes to the Mac, not data. --keep-settings keeps them, as it keeps the modules'
+# settings. bold-mdexclude is in the payload (step 4 deletes it), so this runs first. Each removal counts only when
+# the list read back no longer has the path. A removal that fails is reported, and the uninstall goes on.
+MDX="$LIB/bin/bold-mdexclude"
+SPOT_WHERE="System Settings > Spotlight > Search Privacy"
+spot_left=""
+mdx() { env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin "$MDX" "$@" 2>/dev/null; }
+# spot_list: the list as bold-mdexclude prints it (one JSON line); fails when it cannot be read
+spot_list() {
+  [ -x "$MDX" ] || return 1
+  _sl=$(mdx list) || return 1
+  case "$_sl" in *'"ok":true'*'"paths":['*) printf '%s\n' "$_sl" ;; *) return 1 ;; esac
+}
+# in_list <list line> <path>: the path is one whole entry (its quotes and the separators around them)
+in_list() {
+  case "$1" in *"[\"$2\"]"*|*"[\"$2\","*|*",\"$2\"]"*|*",\"$2\","*) return 0 ;; esac
+  return 1
+}
+# spot_fail <path> <why>: said now and again in the last lines; the receipt stays until step 8
+spot_fail() {
+  spot_left="$spot_left$1$TAB$2
+"
+  if [ "$dry" = 1 ]; then
+    echo "Spotlight: cannot remove the exclusion $1 now ($2). Remove it in $SPOT_WHERE." >&2
+    return 0
+  fi
+  echo "Spotlight: could not remove the exclusion $1 ($2). Remove it in $SPOT_WHERE." >&2
+  ev warn "uninstall: Spotlight exclusion not removed ($2)" '{"step":"uninstall","state":"spotlight_left"}'
+}
+spot_now=""
+for f in "$R"/spotlight-*.json; do [ -f "$f" ] && { spot_now=$(spot_list) || spot_now=""; break; }; done
+# paths hold a space ("Application Support"): the loop takes the glob itself, never a joined list or a pipe (a pipe's
+# subshell would lose spot_left)
+for f in "$R"/spotlight-*.json; do
+  [ -f "$f" ] || continue
+  p=$(rget "$f" path)
+  # rget reads a plain JSON string; a path with an escape (a quote or a backslash in it) is left to the owner
+  case "$p" in /*) ;; *) spot_fail "${p:-(${f##*/})}" "its receipt names no plain path"; continue ;; esac
+  case "$p" in *\\*) spot_fail "$p" "its receipt names no plain path"; continue ;; esac
+  if [ "$keep_settings" = 1 ]; then
+    echo "keeping the Spotlight exclusion $p (--keep-settings); remove it in $SPOT_WHERE"
+    continue
+  fi
+  if [ -z "$spot_now" ]; then
+    if [ -x "$MDX" ]; then spot_fail "$p" "bold-mdexclude could not read the list"; else spot_fail "$p" "bold-mdexclude is not installed"; fi
+    continue
+  fi
+  if ! in_list "$spot_now" "$p"; then
+    if [ "$dry" = 1 ]; then echo "would drop the receipt of $p (not in Spotlight's exclusions any more)"; continue; fi
+    echo "the Spotlight exclusion $p is gone already; its receipt is dropped"
+    drop_receipt "$f"; continue
+  fi
+  if [ "$dry" = 1 ]; then echo "would remove $p from Spotlight's exclusions"; continue; fi
+  echo "remove $p from Spotlight's exclusions"
+  mdx remove "$p" > /dev/null
+  if ! spot_now=$(spot_list); then
+    spot_now=""; spot_fail "$p" "the list could not be read back"; continue
+  fi
+  if in_list "$spot_now" "$p"; then spot_fail "$p" "it is still in the list after the change"; continue; fi
+  ev info "uninstall: Spotlight exclusion removed" '{"step":"uninstall","state":"ok"}'
+  drop_receipt "$f"
+done
+
+# ---- 1b. apps and components (docs/history/architecture-v0.1.md section 9). An app's session agent is a LaunchAgent in
+# every logged-in user's gui domain: boot it out for each gui uid, then delete its plist. Components are
+# code, so /Library/BoldOS/components goes; app data (a kept dir receipt) follows the data rule below.
+# gui_uids is in lib.sh.
+uids=$(gui_uids)
+for f in "$R"/app-*.json; do
+  [ -f "$f" ] || continue
+  label=$(rget "$f" session_agent)
+  if [ -n "$label" ]; then
+    case "$label" in "$NAMESPACE".app.*|"$OLD_NAMESPACE".app.*) ;; *) echo "refusing an app label outside BoldOS: $label" >&2; exit 1 ;; esac
+    p="/Library/LaunchAgents/$label.plist"
+    safe_path "$p" || { echo "refusing a path outside BoldOS: $p" >&2; exit 1; }
+    for u in $uids; do
+      [ "$u" = 0 ] && continue
+      if maybe_loaded "gui/$u/$label"; then
+        act "boot out $label for uid $u" boot_out "gui/$u/$label"
+      fi
+    done
+    [ -e "$DR$p" ] && act "remove $p" rm -f "$DR$p"
+  fi
+  drop_receipt "$f"
+done
+if [ -d "$DR$RLIB/components" ]; then
+  safe_path "$RLIB/components" || exit 1
+  act "remove $RLIB/components" rm_path "$RLIB/components"
+fi
+for f in "$R"/component-*.json; do [ -f "$f" ] && drop_receipt "$f"; done
+
+# the owner's kept commands (`boldos keep`): one LaunchAgent each, in the owner's home. The logs stay.
+for f in "$DR"/Users/*/Library/LaunchAgents/"$NAMESPACE".keep.*.plist; do
+  [ -f "$f" ] || continue
+  label=${f##*/}; label=${label%.plist}
+  case "${label#"$NAMESPACE".keep.}" in ''|*[!a-z0-9-]*) continue ;; esac
+  for u in $uids; do
+    if maybe_loaded "gui/$u/$label"; then
+      act "boot out $label for uid $u" boot_out "gui/$u/$label"
+    fi
+  done
+  act "remove ${f#"$DR"}" rm -f "$f"
+done
+
+# ---- 1e. what `boldos skill install` wrote in the owner's home: the skill, and the block in ~/.claude/CLAUDE.md and
+# ~/.codex/AGENTS.md. Root never edits a file there: the owner controls each folder on the way. The CLI removes it as the
+# owner, through the supervisor's checked drop (bold-sup drop-exec: uid, gid and groups), while both programs still
+# exist (step 4). A failure is said, and does not stop the uninstall.
+skill_off() {  # <uid> <gid> <home>
+  [ -x "$LIB/bin/bold-sup" ] && [ -x "$LIB/bin/boldos" ] || return 1
+  (cd / && env -i HOME="$3" PATH=/usr/bin:/bin:/usr/sbin:/sbin "$LIB/bin/bold-sup" drop-exec "$1" "$2" -- "$LIB/bin/boldos" skill remove)
+}
+owner=$(rget "$AS/install.json" installer_user)
+if owner_ok "$owner"; then
+  if [ "$dry" = 1 ]; then
+    echo "would run boldos skill remove as $owner (the BoldOS text in the agents' folders)"
+  elif rec=$(id -P "$owner" 2>/dev/null) &&
+    skill_off "$(echo "$rec" | cut -d: -f3)" "$(echo "$rec" | cut -d: -f4)" "$(echo "$rec" | cut -d: -f9)"; then
+    ev info "uninstall: boldos skill remove ran as the owner" '{"step":"uninstall","state":"ok"}'
+  else
+    ev warn "uninstall: boldos skill remove did not run" '{"step":"uninstall","state":"skill_left"}'
+    echo "boldos-pkg: the BoldOS text for AI agents may still be in the home of $owner. To delete it by hand:" >&2
+    echo "  the folders .claude/skills/boldos and .agents/skills/boldos, and in .claude/CLAUDE.md and .codex/AGENTS.md" >&2
+    echo "  the lines from <!-- boldos:begin --> to <!-- boldos:end -->" >&2
+  fi
+fi
+
+# ---- 1f. what BoldOS put into Tailscale and Time Machine. `boldos expose tailnet` (receipts/expose-<app>.json, mode
+# tailnet) made a `tailscale serve` entry that outlives BoldOS: it would publish whatever listens on that port later.
+# `boldos disk tm exclude` (receipts/tm-<place>.json) made an exclusion on a folder. Each removal is read back. One that
+# fails is said here and in the last lines, and the uninstall goes on. --keep-settings keeps the exclusions, never a door.
+# The programs run as the owner, through bold-sup drop-exec; Tailscale's runs as root only when nobody else can change it
+# (the rule of root_chain in crates/bold-helperd/src/expose.rs).
+own_left=""
+own_fail() {  # <what is left> <the command that removes it>
+  own_left="$own_left$1$TAB$2
+"
+  echo "boldos-pkg: could not remove $1. To remove it: $2" >&2
+  ev warn "uninstall: left in another program: $1" '{"step":"uninstall","state":"outside_left"}'
+}
+own_rec=""; owner_ok "$owner" && own_rec=$(id -P "$owner" 2>/dev/null)
+as_own() {  # <command...>: as the owner, 30 s at most
+  [ -n "$own_rec" ] && [ -x "$LIB/bin/bold-sup" ] || return 1
+  (cd / && env -i HOME="$(echo "$own_rec" | cut -d: -f9)" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+    perl -e 'alarm 30; exec @ARGV or exit 127' "$LIB/bin/bold-sup" drop-exec "$(echo "$own_rec" | cut -d: -f3)" "$(echo "$own_rec" | cut -d: -f4)" -- "$@" 2>/dev/null)
+}
+root_only() {  # <canonical path>: it and each folder above it are root's, no link, and nobody else can write them
+  _ro=$1
+  while :; do
+    [ ! -L "$_ro" ] && [ "$(stat -f %u "$_ro" 2>/dev/null)" = 0 ] || return 1
+    _rm=$(stat -f %Lp "$_ro" 2>/dev/null) && [ $((0$_rm & 022)) -eq 0 ] || return 1
+    [ "$_ro" = / ] && return 0
+    _ro=$(dirname "$_ro")
+  done
+}
+ts_cli=""
+for f in "$DR/Applications/Tailscale.app/Contents/MacOS/Tailscale" "$DR/usr/local/bin/tailscale" "$DR/opt/homebrew/bin/tailscale"; do
+  [ -f "$f" ] && ts_cli=$(realpath "$f" 2>/dev/null) && break
+done
+ts() {
+  [ -n "$ts_cli" ] || return 1
+  if root_only "$ts_cli"; then (cd / && env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin perl -e 'alarm 30; exec @ARGV or exit 127' "$ts_cli" "$@" 2>/dev/null)
+  else as_own "$ts_cli" "$@"; fi
+}
+for f in "$R"/expose-*.json; do
+  [ -f "$f" ] && [ "$(rget "$f" mode)" = tailnet ] || continue
+  p=$(rnum "$f" https)
+  [ "$p" -ge 1 ] && [ "$p" -le 65535 ] || { own_fail "a tailnet door (its receipt names no port)" "tailscale serve status"; continue; }
+  if [ "$dry" = 1 ]; then echo "would close the tailnet door on port $p"; continue; fi
+  echo "close the tailnet door on port $p"
+  ts serve "--https=$p" off > /dev/null
+  if now=$(ts serve status) && ! printf '%s\n' "$now" | grep -Eq "127\.0\.0\.1:$p([^0-9]|\$)"; then
+    ev info "uninstall: tailnet door closed" '{"step":"uninstall","state":"ok"}'
+    drop_receipt "$f"
+  else
+    own_fail "the tailnet door on port $p" "tailscale serve --https=$p off"
+  fi
+done
+for f in "$R"/tm-*.json; do
+  [ -f "$f" ] || continue
+  p=$(rget "$f" path)
+  case "$p" in *\\*|[!/]*|"") own_fail "a Time Machine exclusion (its receipt names no plain path)" "see System Settings > General > Time Machine > Options"; continue ;; esac
+  if [ "$keep_settings" = 1 ]; then echo "keeping the Time Machine exclusion of $p (--keep-settings); to remove it: tmutil removeexclusion \"$p\""; continue; fi
+  if [ "$dry" = 1 ]; then echo "would remove the Time Machine exclusion of $p"; continue; fi
+  [ -e "$p" ] || { echo "the Time Machine exclusion of $p went with its folder"; drop_receipt "$f"; continue; }
+  echo "remove the Time Machine exclusion of $p"
+  as_own "$TMUTIL" removeexclusion "$p" > /dev/null
+  case "$(as_own "$TMUTIL" isexcluded "$p")" in
+    *"[Included]"*) ev info "uninstall: Time Machine exclusion removed" '{"step":"uninstall","state":"ok"}'; drop_receipt "$f" ;;
+    *) own_fail "the Time Machine exclusion of $p" "tmutil removeexclusion \"$p\"" ;;
+  esac
+done
+
+# ---- 2. every module's remove, newest first (restores the OS settings)
+if [ "$keep_settings" = 1 ]; then
+  echo "keeping OS settings (--keep-settings): no module remove runs"
+else
+  # a confirmed change whose receipts are owed (helperd could not write them; receipts-owed/<txn>.json lists its
+  # modules) changed the OS settings too: its modules' removes run first, as they are the newest changes. Before,
+  # step 6 deleted the marker with the settings still changed (review round 3, 2026-12-14).
+  # Also a confirmed change whose bookkeeping did not finish: deadman/<txn>/arm.json still there, claimed by
+  # confirm (its owed marker could not be written either; review round 4, 2026-12-14). Its modules are listed in
+  # arm.json the same way.
+  # one record (an owed marker or an arm.json): the remove of each module it lists that has no receipt
+  removes_of() {
+    for m in $(sed -n 's/.*"modules":\[\([^]]*\)\].*/\1/p' "$1" | tr -d '" ' | tr ',' ' '); do
+      case "$m" in ''|*/*|.*) continue ;; esac
+      [ -f "$R/module-$m.json" ] && continue   # its receipt exists: the loop below runs it
+      md="$LIB/current/modules/$m"
+      cmd=$(rget "$md/module.json" remove)
+      if [ -n "$cmd" ] && [ -f "$md/$cmd" ]; then
+        act "run module $m remove (its receipt was owed)" env -i "BOLD_STATE=$AS" PATH=/usr/bin:/bin:/usr/sbin:/sbin sh "$md/$cmd" || exit 1
+      elif ! grep -qs '"verify_only":true' "$md/module.json"; then  # a verify_only module changed nothing
+        echo "module $m: no remove script found; its OS settings are NOT restored" >&2
+        [ "$dry" = 1 ] || echo "module-$m" >> "$R/.kept" || exit 1
+      fi
+    done
+  }
+  # paths hold a space ("Application Support"): each loop takes its own glob, never a joined list
+  for o in "$AS"/receipts-owed/*.json; do
+    [ -f "$o" ] && removes_of "$o"
+  done
+  for o in "$AS"/deadman/*/arm.json; do
+    [ -f "$o" ] && [ "$(cat "${o%/arm.json}/claimed/by" 2>/dev/null)" = confirm ] && removes_of "$o"
+  done
+  # last applied first: by the receipt's apply sequence ("seq", written by helperd since 2026-12-14; absent = 0),
+  # then by its time stamp (ISO 8601 sorts as text). Time stamps alone tie within a millisecond (review round 2).
+  for f in "$R"/module-*.json; do [ -f "$f" ] && printf '%s\t%s\t%s\n' "$(rnum "$f" seq)" "$(rget "$f" ts)" "$f"; done |
+    sort -t "$TAB" -k1,1nr -k2,2r | cut -f3- |
+  while IFS= read -r f; do
+    m=$(rget "$f" id)
+    md="$LIB/current/modules/$m"
+    cmd=$(rget "$md/module.json" remove)
+    if [ -n "$cmd" ] && [ -f "$md/$cmd" ]; then
+      act "run module $m remove" env -i "BOLD_STATE=$AS" PATH=/usr/bin:/bin:/usr/sbin:/sbin sh "$md/$cmd" || exit 1
+    elif ! grep -qs '"verify_only":true' "$md/module.json"; then
+      echo "module $m: no remove script found; its OS settings are NOT restored and its receipt stays" >&2
+      [ "$dry" = 1 ] || echo "module-$m" >> "$R/.kept" || exit 1
+      continue
+    fi
+    drop_receipt "$f"
+  done || exit 1
+fi
+
+# ---- 3. plists and the CLI link
+for f in "$R"/plist-*.json; do
+  [ -f "$f" ] || continue
+  p=$(rget "$f" path)
+  safe_path "$p" || { echo "refusing a path outside BoldOS: $p" >&2; exit 1; }
+  act "remove $p" rm -f "$DR$p"
+  drop_receipt "$f"
+done
+if [ -f "$R/link-boldos.json" ]; then
+  if [ "$(readlink "$USRLINK" 2>/dev/null)" = "$RLIB/bin/boldos" ]; then act "remove $RCLI" rm -f "$USRLINK"; fi
+  drop_receipt "$R/link-boldos.json"
+fi
+
+# BoldOS.app: only ours (its bundle identifier); a foreign app at that path stays.
+if [ -f "$R/bundle-BoldOS.app.json" ]; then
+  if is_our_app "$APPDIR"; then act "remove $RAPP" rm_path "$RAPP"; fi
+  drop_receipt "$R/bundle-BoldOS.app.json"
+fi
+
+# ---- 4. the payload (code, current, previous)
+if [ -f "$R/payload-boldos.json" ]; then
+  act "remove $RLIB" rm_path "$RLIB"
+  drop_receipt "$R/payload-boldos.json"
+  [ -f "$R/link-current.json" ] && drop_receipt "$R/link-current.json"
+fi
+
+# ---- 4b. helperd's runtime dir (its socket). Runtime state, not user data: it goes on every uninstall and purge.
+# helperd is booted out (step 1), so nothing listens on the socket any more.
+if [ -e "$DR$RRUN" ]; then act "remove $RRUN" rm_path "$RRUN"; fi
+
+# ---- 5. directories. Deepest first. Kept classes (data, logs) stay unless --purge.
+dirs=$(for f in "$R"/dir-*.json; do
+  [ -f "$f" ] || continue
+  p=$(rget "$f" path); k=$(rget "$f" keep); printf '%s\t%s\t%s\t%s\n' "${#p}" "$p" "${k:--}" "$f"
+done | sort -rn)
+kept_any=""
+printf '%s\n' "$dirs" | while IFS="$TAB" read -r _len p keep f; do
+  [ -n "$p" ] || continue
+  safe_path "$p" || { echo "refusing a path outside BoldOS: $p" >&2; exit 1; }
+  # "-" is an empty keep: a tab is IFS whitespace, so an empty field would collapse (found by review round 2, 2026-12-14)
+  if [ "$keep" != - ] && [ "$purge" != 1 ]; then continue; fi
+  # a module kept in step 2 keeps its saved prior values: step 6 removes the other modules' dirs, not this one
+  if [ "$p" = "$RAS/modules" ] && [ -s "$R/.kept" ]; then continue; fi
+  act "remove $p" rm_path "$p" || exit 1
+  drop_receipt "$f"
+done || exit 1
+
+# ---- 5b. the root and apps trees' state (/var/boldos-root, /var/boldos-apps). An update makes them without dir
+# receipts (helperd's rootsup::ensure_layout and appsup::ensure_layout), so step 5 may not know them. Root's, never a
+# link. Their row logs are kept like the other logs unless --purge; the rest goes.
+for tree_state in "$RROOT" "$RAPPS"; do
+  if [ -d "$DR$tree_state" ] && [ ! -L "$DR$tree_state" ]; then
+    if [ "$purge" = 1 ] || [ -z "$(find "$DR$tree_state/logs" -type f 2>/dev/null | head -n 1)" ]; then
+      act "remove $tree_state" rm_path "$tree_state"
+    else
+      act "remove $tree_state/events" rm_path "$tree_state/events"
+    fi
+  fi
+done
+
+# ---- 6. the rest of the state root: everything except the kept data, event logs, audit and install.jsonl
+for c in "$AS"/* "$AS"/.[!.]*; do
+  [ -e "$c" ] || continue
+  rc=${c#"$DR"}
+  case "$rc" in "$RAS/receipts") continue ;; esac
+  # the owed-receipt markers stay while a module is kept: they are its only record when its receipt was owed
+  if { [ "$rc" = "$RAS/receipts-owed" ] || [ "$rc" = "$RAS/deadman" ]; } && [ -s "$R/.kept" ]; then continue; fi
+  # a module whose remove did not run keeps its saved prior values ($AS/modules/<id>/) beside its receipt
+  if [ "$rc" = "$RAS/modules" ] && [ -s "$R/.kept" ]; then
+    for m in "$c"/*; do
+      [ -e "$m" ] || continue
+      grep -qx "module-${m##*/}" "$R/.kept" && continue
+      act "remove ${m#"$DR"}" rm_path "${m#"$DR"}"
+    done
+    continue
+  fi
+  if [ "$purge" != 1 ]; then
+    # the secrets vault stays root's (0700): a removed key cannot be made again (floor rule 4)
+    case "$rc" in "$RAS/data"|"$RAS/events"|"$RAS/audit"*|"$RAS/install.jsonl"|"$RAS/vault") continue ;; esac
+  fi
+  act "remove $rc" rm_path "$rc"
+done
+
+# the supervisor's disk ballast (512 MB of zero blocks, boldos/src/ballast.rs; at <state>/sup/ballast, so
+# /var/boldos/sup/sup/ballast on a box: the first path was wrong, review round 2, 2026-12-14) is filler, not data: it goes on every
+# uninstall, also when /var/boldos is kept (found by review, 2026-12-14)
+for b in "$DR$RSUP_STATE/sup/ballast"/*.ballast "$DR$RSUP_STATE/ballast"/*.ballast; do
+  [ -f "$b" ] && [ ! -L "$b" ] || continue
+  act "remove ${b#"$DR"} (disk ballast)" rm_path "${b#"$DR"}"
+done
+
+# ---- 7. kept data changes owner to root, then the group goes (the role users went in step 1c)
+if [ "$purge" != 1 ]; then
+  # Step 6 may have removed a kept-class dir (secrets): skip what is gone. A failed chown stops the run.
+  printf '%s\n' "$kept_dirs" | while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    [ -d "$DR$d" ] || continue
+    act "give $d to root" reown_tree "$DR$d"
+  done || exit 1
+  [ -f "$AS/install.jsonl" ] && act "give install.jsonl to root" reown_tree "$AS/install.jsonl"
+fi
+# the users went in step 1c (or are left, with --leave-accounts); a group delete is not gated by TCC
+# Only the group BoldOS recorded (lib.sh group_ok) is deleted; a read error or another group keeps the receipt.
+if [ -f "$R/group-_boldctl.json" ]; then
+  case "$(rec_state Groups _boldctl)" in
+    absent) drop_receipt "$R/group-_boldctl.json" ;;
+    error) unread="$unread group-_boldctl" ;;
+    *)
+      if group_ok _boldctl "$R/group-_boldctl.json"; then
+        if try "delete group _boldctl" del_group _boldctl; then drop_receipt "$R/group-_boldctl.json"
+        else left="$left group-_boldctl"; fi
+      else
+        odd="$odd group-_boldctl"
+        echo "not touched: _boldctl is not the group BoldOS recorded (gid $(gid_of _boldctl); see receipts/group-_boldctl.json)" >&2
+      fi ;;
+  esac
+fi
+
+# ---- 8. forget the pkg, drop the last receipts
+# every identifier BoldOS used (co.boldos.pkg and one co.boldos.release.<version> per installed pkg)
+for id in $(pkgutil --pkgs 2>/dev/null | grep -E "$PKG_ID_RE"); do
+  act "pkgutil --forget $id" pkgutil --forget "$id"
+done
+if [ "$dry" = 0 ]; then
+  # the receipts of accounts that are left, and of modules not restored, stay, so a later run can retry them
+  [ -f "$R/.kept" ] && left="$left $(tr '\n' ' ' < "$R/.kept")"
+  rm -f "$R/.kept"
+  for f in "$R"/*.json; do
+    [ -f "$f" ] || continue
+    case " $left $odd $unread $unswept " in *" $(basename "$f" .json) "*) continue ;; esac
+    rm -f "$f"
+  done
+  rmdir "$R" 2>/dev/null
+  # a purge leaves nothing: the log lines written while it ran go too
+  [ "$purge" = 1 ] && rm -f "$AS/install.jsonl"
+  # install.jsonl keeps the story; the state root stays only while it holds kept data
+  rmdir "$AS" 2>/dev/null || true
+fi
+
+# ---- 9. the last lines
+# Spotlight exclusions that step 1d could not remove: the uninstall is done, and the owner removes them by hand
+if [ "$dry" = 0 ] && [ -n "$spot_left" ]; then
+  printf '%s' "$spot_left" | while IFS="$TAB" read -r p why; do
+    [ -n "$p" ] && echo "left in Spotlight's exclusions: $p ($why)"
+  done
+  echo "To remove one: $SPOT_WHERE, select it, then click the minus button."
+fi
+if [ "$dry" = 0 ] && [ -n "$own_left" ]; then
+  printf '%s' "$own_left" | while IFS="$TAB" read -r p why; do
+    [ -n "$p" ] && echo "left: $p. To remove it: $why"
+  done
+fi
+if [ "$dry" = 1 ]; then
+  echo "dry run: nothing changed"
+elif [ "$purge" = 1 ]; then
+  echo "purged: user data deleted"
+else
+  if [ -d "$AS/vault" ]; then echo "kept: $RAS/vault (the secrets vault, root only; --purge deletes it)"; fi
+  printf '%s\n' "$kept_dirs" | while IFS= read -r d; do
+    [ -n "$d" ] && [ -d "$DR$d" ] && echo "kept: $d ($(mb "$DR$d"))"
+  done
+fi
+# accounts that are not the ones BoldOS recorded: never touched; a person looks at each (exit 3)
+if [ "$dry" = 0 ] && [ -n "$odd" ]; then
+  ev warn "uninstall: accounts not as recorded:$odd" '{"step":"uninstall","state":"accounts_not_ours"}'
+  for a in $odd; do
+    case "$a" in
+      user-*) echo "left: user ${a#user-} (not the account BoldOS recorded: not stopped, swept or deleted; its receipt stays)" ;;
+      group-*) echo "left: group ${a#group-} (not the group BoldOS recorded: not deleted; its receipt stays)" ;;
+    esac
+  done
+  echo "For each one, compare its GeneratedUID with the \"guid\" in its receipt ($RAS/receipts/user-<name>.json):"
+  echo "  sudo dscl . -read /Users/<name> UniqueID GeneratedUID    (a group: /Groups/<name> PrimaryGroupID GeneratedUID)"
+  echo "The same: it is BoldOS's account and only its id was changed or shared. In Terminal at the Mac's screen, run"
+  echo "  sudo dscl . -delete /Users/<name>    (a group: /Groups/<name>), then install BoldOS again."
+  echo "Different, or no \"guid\" in the receipt: something else may have made it. Do not delete it."
+fi
+# accounts this run could not prove gone or could not retire: kept with their receipts, so a later run retries them
+if [ "$dry" = 0 ] && [ -n "$unread$unswept" ]; then
+  ev warn "uninstall: accounts not retired:$unread$unswept" '{"step":"uninstall","state":"accounts_not_retired"}'
+  for a in $unread; do
+    echo "left: ${a%%-*} ${a#*-} (the directory could not be read: not deleted; its receipt stays)"
+  done
+  for a in $unswept; do
+    echo "left: user ${a#user-} (its files in the temp dirs could not all be removed: not deleted; its receipt stays)"
+  done
+  echo "Run sudo boldos uninstall again to retry them."
+fi
+[ "$dry" = 0 ] && [ -z "$left" ] && [ -n "$odd$unread$unswept" ] && exit 3
+# accounts macOS refused to delete: say what is left and what a person can do, and exit 3 (needs a human)
+if [ "$dry" = 0 ] && [ -n "$left" ]; then
+  ev warn "uninstall: accounts left:$left" '{"step":"uninstall","state":"accounts_left"}'
+  case "$left" in *user-*)
+    echo "Everything else is removed (--leave-accounts). The hidden accounts below own nothing, and a reinstall reuses them."
+    echo "To remove one later: in Terminal on the Mac itself, run  sudo dscl . -delete /Users/<name>  and click Allow"
+    echo "when macOS asks \"Terminal would like to administer your computer\"." ;;
+  esac
+  case "$left" in *module-*)
+    echo "A module had no remove script, so the OS settings it changed are NOT restored; its receipt stays." ;;
+  esac
+  for a in $left; do
+    case "$a" in
+      user-*) echo "left: user ${a#user-}" ;;
+      group-*) echo "left: group ${a#group-}" ;;
+      module-*) echo "left: module ${a#module-} (settings not restored)" ;;
+    esac
+  done
+  exit 3
+fi
+exit 0

@@ -1,0 +1,28 @@
+[package]
+name = "bold-helper-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The base of bold-helperd: Config, Ctx (locks, events, audit), policy, store, journal, dead-man, registry, feed, layout"
+license = "AGPL-3.0-only"
+
+# Split out of bold-helperd (docs/roadmap.md, milestone 1c) with the same dependencies it used there: bold-proto, std,
+# `nix` (vendored, approved 2026-12-09 for bold-helperd; see that crate's Cargo.toml) with the two features this part
+# needs: `fs` (statvfs for the disk guard in room.rs, O_NOFOLLOW in safe_read.rs) and `user` (Uid, Gid), and
+# bold-lifeboat-contract for the swap reserve's size (`Config::under`).
+[dependencies]
+bold-proto = { path = "../bold-proto" }
+bold-lifeboat-contract = { path = "../bold-lifeboat-contract" }
+nix = { version = "=0.32.0", default-features = false, features = ["fs", "user"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# A print macro panics when the write fails (a full disk, a closed pipe). Use bold_proto::quiet (logeln!, outln!).
+[lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"
+
+[lib]
+name = "bold_helper_core"
+path = "src/lib.rs"

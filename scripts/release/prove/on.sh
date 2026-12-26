@@ -1,0 +1,9 @@
+# In the VM: the automatic modes as on a customer's Mac, but with a check every 2 minutes. $1: apps.auto-upgrade (tier1 or off).
+# The lab is the person: it answers the question with y. A release that does not ask ignores it.
+ap() { { sleep 2; echo y; sleep 2; } | script -q /dev/null sudo -A boldos approval ok "$1" 2>&1 | tail -1; }
+for kv in "update.check-minutes 2" "apps.auto-upgrade ${1:-tier1}" "update.auto apply"; do
+  # shellcheck disable=SC2086 # two words on purpose
+  A=$(sudo -A boldos prefs set $kv 2>&1 | grep -o 'a_[0-9a-f]*' | head -1); [ -z "$A" ] || ap "$A" >/dev/null
+  # shellcheck disable=SC2086
+  sudo -A boldos prefs set $kv 2>&1 | head -1
+done

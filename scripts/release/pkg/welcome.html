@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>body{font-family:-apple-system,sans-serif;font-size:13px}</style></head>
+<body>
+<h2>BoldOS</h2>
+<p>This installer adds the BoldOS engine to this Mac. It changes no macOS setting. Every setting change waits until you approve a plan.</p>
+<h3>What it adds</h3>
+<ul>
+  <li>Two hidden user accounts that run BoldOS (<code>_boldsvc</code> and <code>_boldweb</code>) and the group <code>_boldctl</code>. None of them can log in.</li>
+  <li>Six background items that start at boot: <code>@NAMESPACE@.helperd</code>, <code>@NAMESPACE@.web</code>, <code>@NAMESPACE@.supd</code>, <code>@NAMESPACE@.rootsupd</code>, <code>@NAMESPACE@.appsupd</code> and <code>@NAMESPACE@.lifeboat</code>.</li>
+  <li>The lifeboat keeps the Mac responsive when it runs out of memory, CPU or disk. It starts in dry run for BoldOS's own apps (it only logs). Its last resort is on: when memory is under pressure and swap has no room left, it stops the one process with the largest memory footprint, of any user, root included; its own short protect list keeps the core macOS processes safe.</li>
+  <li>The app <code>BoldOS</code> in <code>/Applications</code>. Open it to reach the dashboard.</li>
+  <li>Files in <code>/Library/BoldOS</code>, state in <code>/Library/Application Support/BoldOS</code> and <code>/var/boldos</code>, and the command <code>/usr/local/bin/boldos</code>.</li>
+</ul>
+<h3>What you need</h3>
+<ul>
+  <li>A Mac with Apple silicon and macOS @MIN_MACOS@ or later.</li>
+  <li>At least @MIN_FREE_GIB@ GB of free disk space. Models you add later need more.</li>
+</ul>
+<h3>If you change your mind</h3>
+<p>Run <code>sudo boldos uninstall --dry-run</code> to see what it would remove. Run <code>sudo boldos uninstall</code> in Terminal on this Mac to remove BoldOS and keep your data. macOS asks once to let Terminal administer the computer: click Allow, so the hidden accounts can be deleted. Add <code>--purge</code> to delete the data as well.</p>
+<p>The installer stops if it finds a problem. When it stops, it has changed nothing.</p>
+</body></html>

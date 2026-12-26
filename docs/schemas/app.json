@@ -1,0 +1,239 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:boldos:schema:app",
+ "title": "One catalogue app, catalog/native/<id>/app.json (checked by bold_proto::catalog)",
+ "type": "object",
+ "properties": {
+  "format": {
+   "type": "integer",
+   "const": 1,
+   "description": "The app format."
+  },
+  "id": {
+   "type": "string",
+   "pattern": "^[a-z][a-z0-9.-]{0,63}$",
+   "description": "The catalogue id; also the row id prefix."
+  },
+  "name": {
+   "type": "string",
+   "description": "The display name."
+  },
+  "summary": {
+   "type": "string",
+   "description": "One line."
+  },
+  "tier": {
+   "type": "string",
+   "enum": [
+    "verified",
+    "community"
+   ],
+   "description": "verified: tested on macOS."
+  },
+  "component": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "A key in components.json, or null."
+  },
+  "bundled": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "A dir under the release's libexec/ (a binary we build and sign), or null."
+  },
+  "data": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "Dirs made under ${data}, owned by _boldsvc."
+  },
+  "ports": {
+   "type": "array",
+   "items": {
+    "type": "integer"
+   },
+   "description": "Every loopback port the app uses (1024-65535)."
+  },
+  "rows": {
+   "description": "Registry rows (docs/parts/supervisor.md) with placeholders ${component}, ${data}, ${bin}; ids '<id>' or '<id>-<name>'."
+  },
+  "session_agent": {
+   "oneOf": [
+    {
+     "type": "null"
+    },
+    {
+     "type": "object",
+     "properties": {
+      "run": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "description": "The argv; placeholders allowed."
+      },
+      "port": {
+       "type": "integer",
+       "description": "The loopback port it serves (in the app's ports)."
+      },
+      "env": {
+       "type": "object",
+       "description": "Environment, text values; placeholders allowed."
+      },
+      "health": {
+       "type": "object",
+       "description": "{\"http\":\"/<path>\"}: the probe on 127.0.0.1:<port> while the owner is logged in."
+      }
+     },
+     "required": [
+      "run",
+      "port"
+     ],
+     "additionalProperties": false
+    }
+   ],
+   "description": "An owner-session LaunchAgent, or null."
+  },
+  "lan": {
+   "type": [
+    "object",
+    "null"
+   ],
+   "description": "How the app binds the LAN address after expose.lan: {env:{NAME:text}, health_args:[text]}, ${lan} is the address. Absent: the app cannot be exposed on the LAN."
+  },
+  "package": {
+   "oneOf": [
+    {
+     "type": "null"
+    },
+    {
+     "type": "object",
+     "properties": {
+      "pkg_id": {
+       "type": "string",
+       "description": "The pkg identifier (reverse DNS)."
+      },
+      "manifest": {
+       "type": "string",
+       "description": "The manifest's path in the payload. Default boldos.json."
+      },
+      "grant": {
+       "type": "object",
+       "properties": {
+        "priority": {
+         "type": "string",
+         "enum": [
+          "background",
+          "normal",
+          "critical"
+         ],
+         "description": "The highest row class. Default normal."
+        },
+        "vm_slots": {
+         "type": "integer",
+         "description": "The most macOS VM slots (0-2)."
+        },
+        "vm_reserve": {
+         "type": "integer",
+         "description": "The most slots it may reserve (at most vm_slots)."
+        },
+        "settings": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         },
+         "description": "The host setting keys it may ask for (grant::SETTINGS). Never filevault.*."
+        },
+        "tcc": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         },
+         "description": "The privacy services it may say it needs (grant::TCC_SERVICES)."
+        },
+        "timers": {
+         "type": "boolean",
+         "description": "It may have timer rows."
+        },
+        "backup_exclude": {
+         "type": "boolean",
+         "description": "It may ask that some of its data dirs stay out of Time Machine and Spotlight."
+        },
+        "secrets": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         },
+         "description": "The secret names it may ask BoldOS to deliver from the vault (vault name <id>-<name>)."
+        },
+        "vm_net": {
+         "type": "boolean",
+         "description": "It may ask for an isolated guest network (a pf anchor BoldOS owns)."
+        },
+        "session": {
+         "type": "boolean",
+         "description": "It may run one row in the owner's login session (needs.session aqua) with owner-owned data dirs (needs.session_data)."
+        }
+       },
+       "required": [],
+       "additionalProperties": false,
+       "description": "The grant. Absent: normal priority and nothing else."
+      }
+     },
+     "required": [
+      "pkg_id"
+     ],
+     "additionalProperties": false
+    }
+   ],
+   "description": "A package app: its pinned pkg ships boldos.json (schema package), checked against this grant. rows and session_agent are then absent."
+  },
+  "sandbox": {
+   "type": "object",
+   "properties": {
+    "connect": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Other catalogue apps whose ports the rows may connect to on this Mac (a local model server)."
+    },
+    "any_local_port": {
+     "type": "string",
+     "description": "Its reason, one line: the rows may listen on and connect to every port of this Mac (a server that starts helpers on free loopback ports)."
+    },
+    "gpu": {
+     "type": "string",
+     "description": "Its reason, one line: the rows use the GPU, so they may write their own user's Metal shader cache (com.apple.metal)."
+    },
+    "off": {
+     "type": "object",
+     "description": "Row id -> its reason, one line: the row starts with no profile (a binary that sandboxes itself; a second profile cannot be applied inside one)."
+    },
+    "vm_launcher": {
+     "type": "object",
+     "description": "Row id -> the exact command it runs after boldos vm run ... --: the payload tool (a path relative to the package payload), or [tool, arguments...] with every argument literal. The row starts a macOS VM with no profile; the launcher and the tool are host processes, so the catalogue pins every word. Only a package app with VM slots in its grant; helperd checks the row's run at install."
+    }
+   },
+   "required": [],
+   "additionalProperties": false,
+   "description": "The row sandbox (docs/parts/sandbox.md): what the catalogue opens in the profile of each native row. Absent: a profile with only the app's own ports."
+  },
+  "pool_tested": {
+   "type": "boolean",
+   "description": "The app was tested with its rows running as its own pool user: only then does `boldos app isolate` move it. Absent: false."
+  }
+ },
+ "required": [
+  "format",
+  "id",
+  "name",
+  "summary",
+  "tier"
+ ],
+ "additionalProperties": false
+}

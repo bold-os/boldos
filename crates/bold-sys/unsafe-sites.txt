@@ -1,0 +1,39 @@
+# The unsafe sites in the bold-sys crate, the only crate with unsafe code (the audited calls of the supervisor and the
+# lifeboat), moved from boldos/src/sys.rs on 2026-12-12 and 2026-12-20. Checked by scripts/rust-safety.sh, with the
+# total (WORKSPACE_MAX). A count may only go down; never add a line without the maintainer (2026-12-20: the one
+# extern-fn line came with the move from boldos, the workspace total fell): a call with no safe wrapper is a decision
+# for the maintainer.
+# 2026-12-12: 3 -> 4 blocks, the mlock call in `lock_range` (rustix::mm::mlock is an unsafe fn). The owner approved this
+# one site for the lifeboat's memory lock; WORKSPACE_MAX went 36 -> 37 with it (docs/rust-quality.md).
+# 2026-12-13: 4 -> 7 blocks and 3 -> 6 declarations, the thermal pressure level (notify_register_check,
+# notify_check, notify_get_state: one call per block). The owner approved new FFI for exactly this sensor and the zone
+# map sensor ("ffi approved"); WORKSPACE_MAX went 37 -> 43 with it (docs/rust-quality.md, docs/parts/lifeboat.md).
+# 2026-12-13: 7 -> 8 blocks and 6 -> 7 declarations, the zone map (memorystatus_control, an on-demand jetsam
+# snapshot; the same approval). WORKSPACE_MAX 43 -> 45.
+# 2026-12-13: 8 -> 9 blocks and 7 -> 8 declarations, setpriority(PRIO_DARWIN_PROCESS) for the lifeboat's demotions
+# (`set_background`). The owner approved this one call; the gate counts its block and its declaration, so
+# WORKSPACE_MAX 45 -> 47 (docs/rust-quality.md).
+# 2026-12-18: 9 -> 13 blocks and 8 -> 12 declarations, the CPU ledger (`bold-cpu`): proc_listcoalitions and
+# coalition_info_resource_usage (the resource coalitions and their counters, exited tasks included), and the host
+# tick pair mach_host_self and host_statistics(HOST_CPU_LOAD_INFO) that the ledger closes against. The owner: "ffi
+# approved, start the BoldOS lane. boldOS has root, we can absolutely use root-based systems (this should be a separate
+# small binary anyway)". The request named the two coalition calls; the owner confirmed the
+# host-ticks pair the same day (docs/decisions.md). WORKSPACE_MAX 47 -> 55. PROC_PIDCOALITIONINFO goes through
+# the existing proc_pidinfo block: no new site for it.
+# 2026-12-19: no change in the count (13 blocks, 12 declarations; WORKSPACE_MAX stays 55). The `proc_pid_rusage` block in `usage`
+# now asks for flavor 6 (RUSAGE_INFO_V6) into a 512-byte buffer (it was flavor 2 into 256 bytes), and makes the same call
+# once more with flavor 2 when the kernel answers EINVAL. It is the same site and the same declaration; its SAFETY comment
+# says why 512 bytes hold the answer. The owner: "Yes proceed as recommended. if it stays light and gets potentially useful
+# data, go ahead" (the resource ledger, docs/decisions.md).
+# 2026-12-20: 13 -> 19 blocks, 12 -> 15 declarations and a first extern-fn line: the unsafe sites of boldos/src/sys.rs moved here
+# (the owner: "Bold-sys and no fork"), so boldos forbids unsafe code and this is the only list. Moved: dlsym and the
+# two responsibility_* calls (3 blocks, 1 declaration), sysctl by mib for KERN_PROCARGS2 and localtime_r (2 blocks,
+# 2 declarations), signal(3) (1 block, nix's unsafe fn, and 1 handler for SIGHUP, SIGINT and SIGTERM). Went: the six
+# posix_spawn declarations, the signal declaration (nix declares it) and the second handler (exec_spawn is on nix::spawn). Workspace 43 -> 35.
+# 2026-12-21: 19 -> 20 blocks, setgroups(2) with one group in `set_groups_only`, for the drop of an apps row to its pool
+# user (boldos/src/cred.rs): nix and rustix have no setgroups on Apple targets, and std's `CommandExt::uid` leaves gid 0
+# on macOS. The declaration is the libc crate's, through nix, so no declaration line changes. The owner: "Yes fine in
+# bold-sys". WORKSPACE_MAX 35 -> 36.
+src/lib.rs unsafe-block 20
+src/lib.rs extern-decl 15
+src/lib.rs extern-fn 1

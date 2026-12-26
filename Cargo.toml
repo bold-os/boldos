@@ -1,0 +1,34 @@
+# The BoldOS workspace (build step 1, docs/contract.md). One lock file, one vendored source set
+# (.cargo/config.toml -> vendor/boldos-crates). Third-party crates: rustix, used by `boldos` and `bold-sys`, and
+# nix, used by `bold-helperd`, `boldos` (getpeereid), `bold-guestlink` (the vsock socket and poll, safe API only) and
+# `bold-sys` (posix_spawn, signal(3)). `bold-sys` holds the audited system calls of the supervisor and the lifeboat
+# (unsafe denied with one allow); every other member forbids unsafe code (2026-12-20).
+[workspace]
+resolver = "2"
+members = [
+    "boldos",
+    "crates/bold-proto",
+    "crates/boldos-cli",
+    "crates/bold-helper-core",
+    "crates/bold-helperd",
+    "crates/bold-web",
+    "crates/bold-canary",
+    "crates/boldos-app",
+    "crates/bold-fuzz",
+    "crates/bold-launch",
+    "crates/bold-sys",
+    "crates/bold-lifeboat",
+    "crates/bold-lifeboat-contract",
+    "crates/bold-cpu",
+    "crates/bold-guestlink",
+]
+
+# overflow-checks (2026-11-24, the owner: "Proceed" on the verification steps): an integer overflow panics in the
+# release binary as it does in tests, instead of wrapping into a wrong pid, time or size. Profiles apply only at
+# the workspace root, so this one line covers every crate we author; the four vendored
+# crates.io crates (rustix, bitflags, errno, libc) get it too, which changes nothing in what they compute.
+[profile.release]
+overflow-checks = true
+opt-level = 2
+lto = true
+codegen-units = 1

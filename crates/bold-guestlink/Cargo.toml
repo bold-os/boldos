@@ -1,0 +1,33 @@
+[package]
+name = "bold-guestlink"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "BoldOS guest link daemon: the host's hint into a guest VM and the guest lifeboat's report back, over vsock (docs/parts/guestlink.md)"
+license = "AGPL-3.0-only"
+
+# std, bold-sys (the audited system calls: the process table, rusage), bold-proto (the HostHint and GuestReport lines,
+# json, quiet printers) and bold-lifeboat-contract (the checked open). One third-party crate, `nix`, for the vsock
+# socket (AF_VSOCK has no std type): its safe API only, with two features, `socket` and `poll` (the 2 s deadlines).
+# No unsafe code of its own.
+[dependencies]
+bold-sys = { path = "../bold-sys" }
+bold-proto = { path = "../bold-proto" }
+bold-lifeboat-contract = { path = "../bold-lifeboat-contract" }
+nix = { version = "=0.32.0", default-features = false, features = ["socket", "poll"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# A print macro panics when the write fails (a full disk, a closed pipe). Use bold_proto::quiet.
+[lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"
+
+[lib]
+name = "bold_guestlink"
+path = "src/lib.rs"
+
+[[bin]]
+name = "bold-guestlink"
+path = "src/main.rs"

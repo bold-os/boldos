@@ -1,0 +1,29 @@
+# The one supervisor row (row.json). It is in the ROOT supervisor tree (docs/parts/supervisor.md, "The root tree"): the SMC
+# charge keys need root, and only BoldOS's own modules may put a row there (registry_tree = "root"). helperd merges it into
+# root.json and reloads the root supervisor after the commit. The controller turns charging back ON when it stops (SIGTERM
+# from the supervisor).
+name = "battery"
+summary = "Hold a plugged-in MacBook near a charge limit (80% by default) so a laptop that runs as a server does not sit at 100%: a row of the root supervisor tree turns charging on and off through bold-power. It never changes sleep, assertions or pmset. `boldos prefs set battery.limit off` stops it."
+presets = ["server", "shared", "personal"]
+profiles = ["appliance"]          # the install profiles that offer it: its row is in the root supervisor tree, which only the appliance has (docs/parts/profiles.md)
+platforms = ["macos"]
+chassis = ["laptop"]
+laptop_use = ["stationary"]      # only a MacBook the owner says stays plugged in (`boldos prefs set laptop.use stationary`); a portable one never holds the charge
+changes = "setting"              # it changes the charge keys of the battery controller (and adds one root-tree row): Tier 2, a person approves
+lockout_risk = false
+registry_fragment = true         # apply writes registry/root.d/battery.json; helperd rebuilds the root tree's registry after a commit
+row_switch = "battery.limit"     # with this preference off, plan and setup do not add the row
+registry_tree = "root"           # the row runs in the ROOT supervisor tree (BoldOS's own root jobs): the SMC charge keys need root
+
+[grants]
+root = true        # the fragment is root-owned (helperd refuses any other) and the SMC charge keys are written as root
+
+[footprint]
+files = ["{state}/registry/root.d/battery.json", "/var/boldos-root/battery"]
+plists = []
+
+[commands]
+apply = "apply.sh"
+verify = "verify.sh"
+remove = "remove.sh"
+plan = "plan.sh"

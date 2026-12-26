@@ -1,0 +1,18 @@
+[package]
+name = "bold-proto"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "BoldOS wire contract: exit codes, tiers, verbs, envelopes, verify lines, events, cursors, schemas"
+license = "AGPL-3.0-only"
+
+# std only. No third-party crate: the one allowed crate (rustix) belongs to `boldos` alone.
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# A print macro panics when the write fails (a full disk, a closed pipe). Use bold_proto::quiet (logeln!, outln!).
+[lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"

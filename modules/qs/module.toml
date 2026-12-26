@@ -1,0 +1,20 @@
+name = "qs"
+summary = "Detect quantified-self collectors: ActivityWatch (version and the kinds of watcher, from the bucket list), Screen Time (on or off), Location Services (on or off), Apple Health exports and sync tools, and common time trackers. It never reads any recorded data."
+presets = ["server", "shared", "personal"]
+platforms = ["macos"]
+chassis = ["desktop", "laptop"]
+changes = "none"                 # no OS setting changes: Tier 1
+lockout_risk = false
+opt_in = true                     # from the author's own hub: runs only when the owner sets `boldos prefs set module.qs on`
+verify_only = true                # choosing what to record about oneself is a human step; v0.1 only observes
+guidance = ["qs: nothing would change. v0.1 detects ActivityWatch, Screen Time, Location Services, Apple Health exports and time trackers.", "qs: it never reads recorded data: no events, no databases, no coordinates"]
+
+[grants]
+root = false       # file existence, ps, defaults read of one flag, and GET requests to 127.0.0.1
+
+[footprint]
+files = []
+plists = []
+
+[commands]
+verify = "verify.sh"

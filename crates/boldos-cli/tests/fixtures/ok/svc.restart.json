@@ -1,0 +1,1 @@
+{"v":1,"id":"fixture","exit":0,"envelope":{"ok":true,"action":"svc.restart","changed":true,"job":"j_1","plan":null,"checks":[{"module":"svc","check":"row.demo","want":"running","got":"running","ok":true,"detail":""}],"next":[],"ask_user":null,"error":null,"suggestion":null,"data":{"row":"demo","action":"restart","before":"running","after":"running","rolled_back":false}}}

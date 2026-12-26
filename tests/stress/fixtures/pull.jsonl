@@ -1,0 +1,2 @@
+{"stress":"disk","probe":"model_pull","ms":800,"rc":4,"want_rc":4}
+{"probe":"status","ts":1000,"t0":1000000,"ms":40,"rc":0}

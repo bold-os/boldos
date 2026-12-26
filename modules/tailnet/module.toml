@@ -1,0 +1,19 @@
+name = "tailnet"
+summary = "Check that exactly one Tailscale variant is installed and signed in, and that a real TCP connection to a peer works. It never installs Tailscale."
+presets = ["server", "shared", "personal"]
+platforms = ["macos"]
+chassis = ["desktop", "laptop"]
+changes = "none"                 # no OS setting changes: Tier 1
+lockout_risk = false
+verify_only = true                # installing and signing in are human steps
+guidance = ["tailnet: BoldOS does not install or sign in to Tailscale. Install exactly one variant, sign in, verify again."]
+
+[grants]
+root = false
+
+[footprint]
+files = []
+plists = []
+
+[commands]
+verify = "verify.sh"

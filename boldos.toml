@@ -1,0 +1,4 @@
+# boldos.toml marks a BoldOS root: `bold-sup` (the supervisor) finds its root by walking up to the nearest directory
+# holding this file (or takes --root / BOLD_ROOT). Relative `run` paths in registry rows resolve against that root.
+# Nothing reads a key from this file. The settings are flags and environment variables (boldos/src/ctx.rs); the
+# names and paths are in crates/bold-proto/src/paths.rs.

@@ -1,0 +1,2 @@
+{"v":1,"ts":"2026-12-08T22:02:37.118Z","mono":1001,"boot":"8F3A21C0-5B7E-4C11-9D2A-0E6F1B2C3D4E","src":"helperd","seq":2,"pid":412,"id":"verb.call","sev":"info","msg":"svc.restart ollama -> ok","data":{}}
+{"v":1,"ts":"2026-12-08T22:03:01.002Z","mono":1002,"boot":"8F3A21C0-5B7E-4C11-9D2A-0E6F1B2C3D4E","src":"helperd","seq":3,"pid":412,"id":"svc.exit","sev":"warn","msg":"ollama exited 137","data":{}}

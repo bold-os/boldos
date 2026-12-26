@@ -1,0 +1,45 @@
+[package]
+name = "boldos-cli"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The boldos command line: talks to the helper through the bold-proto contract"
+license = "AGPL-3.0-only"
+
+# std only, plus nix (below) and our own crates. No third-party crate: the one allowed crate (rustix) belongs to `boldos`
+# alone, and reaches this binary only through bold-cpu (bold-sys), for `boldos cpu since-boot`, and through bold-sys
+# itself, for `boldos device serve` (a process's start time and argv, and kill: its safe wrappers, no new unsafe).
+[dependencies]
+bold-proto = { path = "../bold-proto" }
+# `boldos device serve`: the pid and start time of a runner it started (`identity`), its exact argv (`proc_argv`), the
+# process table of its own uid (`proc_table`), `send_signal`, and the SIGTERM flag (`catch`). Safe wrappers only.
+# `boldos browser`: `identity` and `group_alive`, so that `clean` signals only the browser its record proves.
+bold-sys = { path = "../bold-sys" }
+# `boldos cpu`: the reader of the CPU ledger's folder (`bold_cpu::read`, `report`), and `cpu since-boot`, which reads the
+# kernel once. A library link, not a child process: this CLI starts no `bold-cpu`.
+bold-cpu = { path = "../bold-cpu" }
+# `boldos vm`: the guests.json reader (the host side of the guest lifeboat). std only, like this crate.
+bold-lifeboat-contract = { path = "../bold-lifeboat-contract" }
+# R1.8 `boldos slot`: fcntl(F_SETFD) to hand the slot's locked descriptor to the command, and getuid. The lock
+# itself is std's File::try_lock (flock(2)). nix is already vendored for bold-helperd and boldos.
+# `boldos sim run` and `browser run`: signal (sigwait on a blocked mask, killpg of the job's own process groups;
+# bold-helperd has it too).
+nix = { version = "=0.32.0", default-features = false, features = ["fs", "signal", "user"] }
+
+# The round-trip test runs helperd's server in-process, on a real socket, and drives the real `boldos` binary.
+[dev-dependencies]
+bold-helperd = { path = "../bold-helperd" }
+# The std-only fuzz harness (tests only): `src/fuzz_tests.rs`.
+bold-fuzz = { path = "../bold-fuzz" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# A print macro panics when the write fails (a full disk, a closed pipe). Use bold_proto::quiet (logeln!, outln!).
+[lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"
+
+[[bin]]
+name = "boldos"
+path = "src/main.rs"

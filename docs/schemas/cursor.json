@@ -1,0 +1,10 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:boldos:schema:cursor",
+ "title": "Event cursor: one position per stream, segment.offset",
+ "type": "string",
+ "pattern": "^c1:[a-z][a-z0-9._-]*=[0-9]+\\.[0-9]+(,[a-z][a-z0-9._-]*=[0-9]+\\.[0-9]+)*$",
+ "examples": [
+  "c1:helperd=41.88123,sup=12.4410"
+ ]
+}

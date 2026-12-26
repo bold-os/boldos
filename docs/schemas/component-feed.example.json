@@ -1,0 +1,18 @@
+{
+  "format": "boldos.component-feed/1",
+  "component": "mes",
+  "box": "box-1",
+  "token_sha256": ["5d2a0c1f3e7b9a4c8d6e2f1a0b3c5d7e9f1a2b4c6d8e0f1a3b5c7d9e1f2a4b6c"],
+  "generated_at": 1797724800,
+  "expires_at": 1798934400,
+  "releases": [
+    {
+      "version": "1.0-436",
+      "url": "/v1/blob/2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+      "sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+      "size": 201230000,
+      "published": "2026-12-20T00:00:00.000Z"
+    }
+  ],
+  "withdrawn": ["1.0-433"]
+}

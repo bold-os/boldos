@@ -1,0 +1,1 @@
+{"name":"boot","category":"fixture","summary":"Fixture module boot","presets":["server","shared"],"platforms":["macos","linux"],"changes":"none","lockout_risk":false,"commands":{"apply":"apply.sh","verify":"verify.sh","repair":"apply.sh","remove":"remove.sh"},"grants":{"root":true}}

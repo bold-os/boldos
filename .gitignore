@@ -1,0 +1,6 @@
+target/
+/vendor/s6/out/
+.DS_Store
+/dist/
+/vendor/mdexclude/.build/
+/tools/bold-power/.build/

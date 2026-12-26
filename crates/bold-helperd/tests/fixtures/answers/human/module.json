@@ -1,0 +1,1 @@
+{"name":"human","category":"fixture","summary":"Fixture verify-only module: always red, only a person can fix it","presets":["server","shared"],"platforms":["macos","linux"],"changes":"none","lockout_risk":false,"verify_only":true,"commands":{"apply":"apply.sh","verify":"verify.sh","repair":"apply.sh","remove":"remove.sh"},"grants":{"root":true}}

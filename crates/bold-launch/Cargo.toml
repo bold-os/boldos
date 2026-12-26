@@ -1,0 +1,25 @@
+[package]
+name = "bold-launch"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "BoldOS stable launcher: /Library/BoldOS/bin/<name> execs /Library/BoldOS/current/bin/<name>. A signed Mach-O (not a shell script), so Background Task Management ties each LaunchDaemon to BoldOS.app by Team ID."
+license = "AGPL-3.0-only"
+
+# std only, no dependencies. bold-proto only for the test that compares `ROOT` with `bold_proto::paths::INSTALL`.
+[dependencies]
+
+[dev-dependencies]
+bold-proto = { path = "../bold-proto" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# A print macro panics when the write fails (a full disk, a closed pipe). Use bold_proto::quiet (logeln!, outln!).
+[lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"
+
+[[bin]]
+name = "bold-launch"
+path = "src/main.rs"

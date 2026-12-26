@@ -1,0 +1,82 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:boldos:schema:status-file",
+ "title": "The install state and the last change, <state>/status.json: root-owned 0644. boldos status shows it as last_change (docs/parts/helperd.md)",
+ "type": "object",
+ "properties": {
+  "v": {
+   "type": "integer",
+   "const": 1,
+   "description": "The format."
+  },
+  "state": {
+   "type": "string",
+   "enum": [
+    "needs_decisions",
+    "ready"
+   ],
+   "description": "The install state. The pkg writes needs_decisions; setup moves it."
+  },
+  "installed_at": {
+   "type": "string",
+   "description": "When the pkg installed BoldOS on this Mac. Until 2026-12-17 the pkg called it ts: a reader shows ts as installed_at, and the next write stores it under this name."
+  },
+  "state_at": {
+   "type": "string",
+   "description": "When state last got its current value. Absent in a file from before 2026-12-17 until its state next changes."
+  },
+  "at": {
+   "type": "string",
+   "description": "When the last change (last_result) was written."
+  },
+  "preset": {
+   "type": "string",
+   "enum": [
+    "server",
+    "shared",
+    "personal"
+   ],
+   "description": "The preset of the last change."
+  },
+  "last_txn": {
+   "type": "string",
+   "description": "The transaction of the last change."
+  },
+  "last_result": {
+   "type": "string",
+   "enum": [
+    "committed",
+    "awaiting_confirm",
+    "restored",
+    "degraded"
+   ],
+   "description": "committed, awaiting_confirm (a dead-man is armed), restored (it fired), or degraded."
+  },
+  "modules": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "The modules of the last change."
+  },
+  "differences": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "The checks that differ from the snapshot (degraded only)."
+  },
+  "app": {
+   "type": "string",
+   "description": "The app an expose guard could not take down (degraded only)."
+  },
+  "next": {
+   "type": "string",
+   "description": "The next step for a person (degraded only)."
+  }
+ },
+ "required": [
+  "v"
+ ],
+ "additionalProperties": false
+}

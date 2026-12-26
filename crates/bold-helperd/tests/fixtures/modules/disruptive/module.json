@@ -1,0 +1,1 @@
+{"name":"disruptive","category":"fixture","summary":"Fixture module disruptive","presets":["server","shared"],"platforms":["macos","linux"],"changes":"setting","lockout_risk":false,"commands":{"apply":"apply.sh","verify":"verify.sh","repair":"apply.sh","remove":"remove.sh"},"grants":{"root":true}}

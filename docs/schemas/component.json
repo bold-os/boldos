@@ -1,0 +1,95 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:boldos:schema:component",
+ "title": "One pinned third-party component: the value of components.json components.<name>",
+ "type": "object",
+ "properties": {
+  "version": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$",
+   "description": "The upstream version; a path segment."
+  },
+  "url": {
+   "type": "string",
+   "pattern": "^(https://|/v1/blob/)",
+   "description": "The download URL: https, or with auth a path under /v1/blob/."
+  },
+  "sha256": {
+   "type": "string",
+   "pattern": "^[0-9a-f]{64}$",
+   "description": "SHA-256 of the download."
+  },
+  "size": {
+   "type": "integer",
+   "description": "Bytes of the download."
+  },
+  "team_id": {
+   "type": "string",
+   "pattern": "^[A-Z0-9]{10}$",
+   "description": "The upstream Apple Team ID that must sign exe."
+  },
+  "archive": {
+   "type": "string",
+   "enum": [
+    "tgz",
+    "zip",
+    "pkg",
+    "none"
+   ],
+   "description": "How to unpack it. pkg: a package app's signed installer package, expanded with pkgutil; its scripts never run."
+  },
+  "exe": {
+   "type": "string",
+   "description": "The executable, relative to the unpacked dir."
+  },
+  "license": {
+   "type": "string",
+   "description": "The upstream license."
+  },
+  "note": {
+   "type": "string",
+   "description": "Why a pin is as it is."
+  },
+  "auth": {
+   "type": "string",
+   "description": "The vault secret <name>-<name> that opens a private download; url is then a path under /v1/blob/."
+  },
+  "channel": {
+   "type": "object",
+   "properties": {
+    "path": {
+     "type": "string",
+     "pattern": "^/v1/component/[a-z][a-z0-9.-]{0,63}/[a-z0-9._/-]*\\.json$",
+     "description": "The feed's path on the auth secret's host; the signature is at path + .sig. At most 256 bytes, no '..'."
+    },
+    "min_version": {
+     "type": "string",
+     "pattern": "^(0|[1-9][0-9]{0,8})([.-](0|[1-9][0-9]{0,8})){0,7}$",
+     "description": "Nothing below this version ever installs; at most the pin's version."
+    },
+    "max_days": {
+     "type": "integer",
+     "description": "The longest lifetime (expires_at - generated_at) a feed may have, 1 to 90 days."
+    }
+   },
+   "required": [
+    "path",
+    "min_version",
+    "max_days"
+   ],
+   "additionalProperties": false,
+   "description": "A signed component feed that may move this pin up (needs auth and an orderable version)."
+  }
+ },
+ "required": [
+  "version",
+  "url",
+  "sha256",
+  "size",
+  "team_id",
+  "archive",
+  "exe",
+  "license"
+ ],
+ "additionalProperties": false
+}

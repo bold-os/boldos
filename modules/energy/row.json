@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "rows": [
+    {
+      "id": "energy-sampler",
+      "kind": "server",
+      "managed": "sup",
+      "expect": "up",
+      "run": ["/Library/BoldOS/bin/boldos", "energy", "run"],
+      "priority": "background",
+      "rssCapMb": 128,
+      "writeBudgetGbDay": 1
+    }
+  ]
+}

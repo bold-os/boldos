@@ -1,0 +1,1 @@
+{"v":1,"id":"fixture","exit":0,"envelope":{"ok":true,"action":"plan","changed":false,"job":null,"plan":"p_7f3a","checks":[],"next":["boldos apply --plan p_7f3a"],"ask_user":null,"error":null,"suggestion":null}}

@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "rows": [
+    {
+      "id": "cpu-ledger",
+      "kind": "server",
+      "managed": "sup",
+      "expect": "up",
+      "run": ["/Library/BoldOS/bin/bold-cpu", "daemon", "--state", "/var/boldos-root/cpu"],
+      "priority": "control",
+      "stopGraceS": 5,
+      "rssCapMb": 64,
+      "writeBudgetGbDay": 1
+    }
+  ]
+}

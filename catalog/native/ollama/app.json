@@ -1,0 +1,39 @@
+{
+ "format": 1,
+ "id": "ollama",
+ "name": "Ollama",
+ "summary": "Local LLM server, always on, loopback only",
+ "tier": "verified",
+ "component": "ollama",
+ "bundled": null,
+ "data": ["models"],
+ "ports": [11434],
+ "rows": [
+  {
+   "id": "ollama",
+   "kind": "server",
+   "managed": "sup",
+   "expect": "up",
+   "port": 11434,
+   "run": ["${component}/ollama", "serve"],
+   "env": {
+    "OLLAMA_HOST": "127.0.0.1:11434",
+    "OLLAMA_MODELS": "${data}/models",
+    "HOME": "${data}"
+   },
+   "cwd": "${data}",
+   "ready": {"port": 11434, "timeoutS": 60},
+   "health": {"cmd": ["${bin}/bold-canary", "ollama"], "timeoutS": 60, "everyS": 300},
+   "stopGraceS": 30
+  }
+ ],
+ "session_agent": null,
+ "sandbox": {
+  "any_local_port": "Ollama loads each model in a llama-server process on a free loopback port and talks to it over HTTP",
+  "gpu": "Ollama runs the models on the GPU; with no shader cache each start compiles the shaders again, and after 30 s it uses the CPU"
+ },
+ "lan": {
+  "env": {"OLLAMA_HOST": "${lan}:11434"},
+  "health_args": ["--host", "${lan}:11434"]
+ }
+}

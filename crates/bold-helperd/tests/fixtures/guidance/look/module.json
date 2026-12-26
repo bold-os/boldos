@@ -1,0 +1,1 @@
+{"name":"look","category":"fixture","summary":"Fixture module with nothing to run: always red, only a person can fix it","presets":["server"],"platforms":["macos","linux"],"changes":"none","lockout_risk":false,"verify_only":true,"guidance":["look: turn it on in System Settings"],"commands":{"verify":"verify.sh"},"grants":{"root":true}}

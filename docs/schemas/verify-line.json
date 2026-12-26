@@ -1,0 +1,54 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:boldos:schema:verify-line",
+ "title": "A verify line: one check, with what was wanted and what was found",
+ "type": "object",
+ "properties": {
+  "module": {
+   "type": "string",
+   "description": "Module or area, for example power or services."
+  },
+  "check": {
+   "type": "string",
+   "description": "Check name inside the module."
+  },
+  "want": {
+   "type": "string",
+   "description": "The wanted value. The text info marks a fact that is never a failure."
+  },
+  "got": {
+   "type": "string",
+   "description": "The observed value."
+  },
+  "ok": {
+   "type": "boolean",
+   "description": "True when got matches want. A line whose want is info is a fact and reads true."
+  },
+  "detail": {
+   "type": "string",
+   "description": "Short evidence for a person."
+  },
+  "severity": {
+   "type": "string",
+   "enum": [
+    "info",
+    "low",
+    "medium",
+    "high"
+   ],
+   "description": "How much the line matters, set by the module. Absent means info. It never changes ok."
+  },
+  "why": {
+   "type": "string",
+   "description": "One line from the module: why the check matters."
+  }
+ },
+ "required": [
+  "module",
+  "check",
+  "want",
+  "got",
+  "ok"
+ ],
+ "additionalProperties": false
+}

@@ -1,0 +1,92 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "solid": "srgb:0.90980,0.21569,0.18039,1.00000"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.90980,0.21569,0.18039,1.00000"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "letter",
+      "layers": [
+        {
+          "name": "letter",
+          "image-name": "letter.png",
+          "glass": false
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      },
+      "lighting": "individual",
+      "specular": false
+    },
+    {
+      "name": "shadow",
+      "layers": [
+        {
+          "name": "shadow",
+          "image-name": "shadow.png",
+          "glass": false,
+          "hidden-specializations": [
+            {
+              "appearance": "tinted",
+              "value": true
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      },
+      "lighting": "individual",
+      "specular": false
+    },
+    {
+      "name": "field",
+      "layers": [
+        {
+          "name": "field",
+          "image-name": "field.png",
+          "glass": false,
+          "hidden-specializations": [
+            {
+              "appearance": "tinted",
+              "value": true
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      },
+      "lighting": "individual",
+      "specular": false
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

@@ -1,0 +1,19 @@
+name = "autologin"
+summary = "Report auto-login and whether a real owner session exists after boot. It never changes auto-login."
+presets = ["server", "shared", "personal"]
+platforms = ["macos"]
+chassis = ["desktop", "laptop"]
+changes = "none"                 # no OS setting changes: Tier 1
+lockout_risk = false
+verify_only = true                # auto-login is a human step in System Settings
+guidance = ["autologin: BoldOS does not change auto-login. It reports autoLoginUser and the console owner.", "autologin: to set it, use System Settings > Users & Groups (it needs FileVault off)"]
+
+[grants]
+root = false
+
+[footprint]
+files = []
+plists = []
+
+[commands]
+verify = "verify.sh"

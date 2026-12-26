@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "id": "preowned",
+  "name": "Built-in macOS models",
+  "summary": "Transcription, speech, chat and embeddings from the models built into macOS (preowned)",
+  "tier": "verified",
+  "bundled": "preowned",
+  "data": [],
+  "ports": [8027, 8028],
+  "rows": [
+    {
+      "id": "preowned-speech",
+      "kind": "server",
+      "tier": "native",
+      "managed": "sup",
+      "expect": "up",
+      "port": 8027,
+      "bind": "loopback",
+      "run": ["${component}/preowned", "serve", "--host", "127.0.0.1", "--port", "8027"],
+      "ready": { "port": 8027, "http": "/v1/models", "timeoutS": 30 },
+      "health": { "port": 8027, "http": "/v1/models" },
+      "restart": { "max": 5, "windowMin": 10, "coolOffMin": 5 }
+    }
+  ],
+  "session_agent": {
+    "run": ["${component}/preowned", "serve", "--host", "127.0.0.1", "--port", "8028"],
+    "port": 8028,
+    "env": {},
+    "health": { "http": "/v1/models" }
+  }
+}

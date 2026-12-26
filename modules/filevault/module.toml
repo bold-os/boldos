@@ -1,0 +1,21 @@
+name = "filevault"
+summary = "Check that FileVault matches the person's choice and report what remote unlock needs. It never changes FileVault."
+presets = ["server", "shared", "personal"]
+platforms = ["macos"]
+chassis = ["desktop", "laptop"]
+changes = "none"                 # no OS setting changes (it records the choice and reads the disk state): Tier 1
+lockout_risk = false
+verify_only = true                # a red check is for the person to fix in System Settings
+
+[grants]
+root = true        # apply writes the recorded choice under the root-owned state directory
+
+[footprint]
+files = ["{state}/modules/filevault/choice"]
+plists = []
+
+[commands]
+apply = "apply.sh"
+verify = "verify.sh"
+remove = "remove.sh"
+plan = "plan.sh"

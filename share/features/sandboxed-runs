@@ -1,0 +1,2 @@
+This release's helper reads a registry row whose run starts with /usr/bin/sandbox-exec (docs/parts/sandbox.md).
+helperd writes one only while the release a rollback goes back to has this file.

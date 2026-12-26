@@ -1,0 +1,21 @@
+name = "ssh-keys"
+summary = "Remote Login takes keys only: one drop-in file for sshd turns password logins off. It is applied only when the owner has a key that sshd takes, and BoldOS undoes it unless the owner confirms."
+presets = ["server", "shared", "personal"]
+platforms = ["macos"]
+chassis = ["desktop", "laptop"]
+changes = "setting"              # it changes how people log in: Tier 2, a person approves
+lockout_risk = true              # the dead-man runs restore.sh unless `boldos confirm` comes in time; setup never applies it
+opt_in = true                     # runs only when the owner sets `boldos prefs set module.ssh-keys on`
+
+[grants]
+root = true        # /etc/ssh/sshd_config.d is root's
+
+[footprint]
+files = ["/etc/ssh/sshd_config.d/000-boldos-keys-only.conf"]
+plists = []
+
+[commands]
+apply = "apply.sh"
+verify = "verify.sh"
+remove = "remove.sh"
+restore = "restore.sh"

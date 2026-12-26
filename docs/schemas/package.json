@@ -1,0 +1,255 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:boldos:schema:package",
+ "title": "boldos.json: a vendor package's manifest, checked against its catalogue grant (bold_proto::package)",
+ "type": "object",
+ "properties": {
+  "format": {
+   "type": "integer",
+   "const": 1,
+   "description": "The manifest format."
+  },
+  "id": {
+   "type": "string",
+   "pattern": "^[a-z][a-z0-9.-]{0,63}$",
+   "description": "The catalogue id."
+  },
+  "version": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$",
+   "description": "This version; one word."
+  },
+  "channel": {
+   "type": "string",
+   "enum": [
+    "stable",
+    "beta"
+   ],
+   "description": "The channel this build was published on. Default stable."
+  },
+  "priority": {
+   "type": "string",
+   "enum": [
+    "background",
+    "normal",
+    "critical"
+   ],
+   "description": "The row class of every row (a row may name a lower one). At most the grant's. Default normal."
+  },
+  "rows": {
+   "description": "Registry rows (docs/parts/supervisor.md) with the catalogue's rules; placeholders ${package}, ${data}, ${bin}; run[0] under ${package}/ or ${bin}/. A timer row has schedule when the grant has timers. managed is sup, or session for the one row of needs.session aqua (keys id, kind server, tier, managed, expect up, run, env, cwd, stopGraceS 1-300)."
+  },
+  "needs": {
+   "type": "object",
+   "properties": {
+    "vms": {
+     "type": "object",
+     "properties": {
+      "macos": {
+       "type": "integer",
+       "description": "macOS guests it runs at once (0-2, at most the grant)."
+      },
+      "reserve": {
+       "type": "integer",
+       "description": "Slots held for it alone (at most macos and the grant)."
+      },
+      "net": {
+       "type": "object",
+       "properties": {
+        "isolate": {
+         "type": "boolean",
+         "description": "Must be true: isolation is the only mode."
+        },
+        "host_ports": {
+         "type": "array",
+         "items": {
+          "type": "integer"
+         },
+         "description": "Host ports the guests may open on the gateway address; each in the catalogue app's ports."
+        }
+       },
+       "required": [
+        "isolate"
+       ],
+       "additionalProperties": false,
+       "description": "An isolated guest network on vmnet's shared network. Needs vm_net in the grant and macos 1 or more."
+      }
+     },
+     "required": [],
+     "additionalProperties": false,
+     "description": "macOS VM slots."
+    },
+    "memory_gb": {
+     "type": "integer",
+     "description": "Memory it needs, GB."
+    },
+    "disk_gb": {
+     "type": "integer",
+     "description": "Disk it needs, GB."
+    },
+    "network": {
+     "type": "object",
+     "properties": {
+      "listen": {
+       "type": "array",
+       "items": {
+        "type": "integer"
+       },
+       "description": "Loopback ports it listens on; each in the catalogue app's ports. Every row port is here."
+      },
+      "outbound": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "description": "Kinds of outbound traffic (package::OUTBOUND)."
+      }
+     },
+     "required": [],
+     "additionalProperties": false,
+     "description": "Ports and outbound traffic."
+    },
+    "tcc": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "service": {
+        "type": "string",
+        "enum": [
+         "full-disk-access",
+         "accessibility",
+         "automation",
+         "local-network",
+         "screen-recording",
+         "post-event"
+        ],
+        "description": "The privacy service; in the grant."
+       },
+       "row": {
+        "type": "string",
+        "description": "The row that needs it."
+       },
+       "why": {
+        "type": "string",
+        "description": "One line for the person."
+       }
+      },
+      "required": [
+       "service",
+       "row",
+       "why"
+      ],
+      "additionalProperties": false
+     },
+     "description": "Privacy grants a person gives in System Settings."
+    },
+    "session": {
+     "type": "string",
+     "enum": [
+      "none",
+      "aqua"
+     ],
+     "description": "none: every row runs under bold-sup. aqua: exactly one row has managed session and runs in the owner's login session as a LaunchAgent; needs session in the grant."
+    },
+    "session_data": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "With session aqua (and only then, at least one): data dirs (each one of the catalogue app's data) helperd makes owned by the owner, 0700, with an inherited ACL entry for _boldsvc."
+    },
+    "backup_exclude": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Data dirs (each one of the catalogue app's data) BoldOS keeps out of Time Machine and Spotlight. Needs backup_exclude in the grant."
+    },
+    "secrets": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$",
+        "description": "The short name; in the grant. The vault secret is <id>-<name>, at most 40 bytes."
+       },
+       "why": {
+        "type": "string",
+        "description": "One line for the owner."
+       }
+      },
+      "required": [
+       "name",
+       "why"
+      ],
+      "additionalProperties": false
+     },
+     "description": "Vault secrets BoldOS delivers at install and start. A missing one is exit 3 with the step for a person."
+    }
+   },
+   "required": [],
+   "additionalProperties": false,
+   "description": "VM slots, memory, disk, network, privacy grants, session."
+  },
+  "settings": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": "string",
+      "description": "A key of grant::SETTINGS, in the grant."
+     },
+     "want": {
+      "type": "string",
+      "description": "One of the key's values."
+     },
+     "why": {
+      "type": "string",
+      "description": "One line for the owner."
+     }
+    },
+    "required": [
+     "key",
+     "want",
+     "why"
+    ],
+    "additionalProperties": false
+   },
+   "description": "Host settings it asks for."
+  },
+  "update": {
+   "type": "object",
+   "properties": {
+    "by": {
+     "type": "string",
+     "enum": [
+      "boldos"
+     ],
+     "description": "boldos: BoldOS updates the payload; the vendor's updater does not run."
+    },
+    "channel": {
+     "type": "string",
+     "enum": [
+      "stable",
+      "beta"
+     ],
+     "description": "The channel the Mac follows."
+    }
+   },
+   "required": [],
+   "additionalProperties": false,
+   "description": "Who updates the payload, and the channel."
+  }
+ },
+ "required": [
+  "format",
+  "id",
+  "version",
+  "rows"
+ ],
+ "additionalProperties": false
+}

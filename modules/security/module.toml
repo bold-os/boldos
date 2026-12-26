@@ -1,0 +1,19 @@
+name = "security"
+summary = "Report Gatekeeper, SIP, the firewall, sharing services, network time, the Guest account, MDM profiles, automatic security updates, AirDrop, sudo rules with no password and SSH login settings. It never changes them."
+presets = ["server", "shared", "personal"]
+platforms = ["macos"]
+chassis = ["desktop", "laptop"]
+changes = "none"                  # changes nothing
+lockout_risk = false
+verify_only = true                # report only: every line is info, with a severity and a why
+guidance = ["security: report only. BoldOS reads Gatekeeper, SIP, the firewall, sharing, network time, Guest, profiles,", "security: automatic security updates, AirDrop, sudo rules with no password and SSH login settings.", "security: it changes none of them"]
+
+[grants]
+root = true        # root reads the network-time switch, the configuration profiles and the sudoers files; nothing is written
+
+[footprint]
+files = []
+plists = []
+
+[commands]
+verify = "verify.sh"

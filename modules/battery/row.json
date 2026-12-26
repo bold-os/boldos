@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "rows": [
+    {
+      "id": "battery",
+      "kind": "server",
+      "managed": "sup",
+      "expect": "up",
+      "run": ["/Library/BoldOS/bin/boldos", "battery", "run"],
+      "priority": "control",
+      "stopGraceS": 20,
+      "rssCapMb": 128,
+      "writeBudgetGbDay": 1
+    }
+  ]
+}

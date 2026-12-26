@@ -1,0 +1,638 @@
+"use strict";
+// The BoldOS dashboard page (docs/parts/web.md). Plain TypeScript, no runtime library.
+//
+// Rules: the session token lives in this script's memory only (no cookie, no storage) and goes in an
+// Authorization header. Every string from helperd, an app, a log or the catalogue is shown with textContent,
+// never as HTML. A verb that is in the table but not built yet answers exit 70: every screen shows "not built
+// yet" for it and keeps working.
+let session = null;
+// Counts each change of the screen. A screen that waited for an answer draws only when it is still the present one.
+let view = 0;
+// Approvals this page asked for (exit 3): kept for the retry buttons. `approval` is the helperd view of every one waiting.
+const approvals = [];
+function el(tag, attrs = {}, ...kids) {
+    const e = document.createElement(tag);
+    for (const k of Object.keys(attrs))
+        e.setAttribute(k, attrs[k]);
+    for (const c of kids) {
+        if (c === null || c === undefined || c === false)
+            continue;
+        e.append(typeof c === "string" ? document.createTextNode(c) : c);
+    }
+    return e;
+}
+function button(label, onClick) {
+    const b = el("button", { type: "button" }, label);
+    b.addEventListener("click", onClick);
+    return b;
+}
+function main() {
+    return document.getElementById("main");
+}
+function show(...kids) {
+    const m = main();
+    m.replaceChildren();
+    for (const k of kids)
+        if (k)
+            m.append(typeof k === "string" ? document.createTextNode(k) : k);
+}
+function str(v) {
+    if (v === null || v === undefined)
+        return "";
+    return typeof v === "string" ? v : JSON.stringify(v);
+}
+function obj(v) {
+    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+}
+function list(v) {
+    return Array.isArray(v) ? v : [];
+}
+// ── the API ──────────────────────────────────────────────────────────────────────────────────────
+async function post(path, body) {
+    const headers = { "Content-Type": "application/json" };
+    const used = session;
+    if (used)
+        headers["Authorization"] = "Bearer " + used;
+    let r;
+    try {
+        r = await fetch(path, {
+            method: "POST", headers, body: JSON.stringify(body),
+            credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer",
+        });
+    }
+    catch {
+        // The connection was cut, as in each update: bold-web restarts.
+        return { status: 0, json: { exit: 6, error: "the dashboard did not answer; an action that began can still be running" } };
+    }
+    let json = {};
+    try {
+        json = obj(await r.json());
+    }
+    catch {
+        json = { error: "the dashboard answered " + r.status };
+    }
+    if (r.status === 401 && used && used === session) {
+        session = null;
+        route();
+    }
+    return { status: r.status, json };
+}
+async function call(verb, args = {}, plan = null, passphrase) {
+    const body = { verb, args };
+    if (plan)
+        body.plan = plan;
+    if (passphrase)
+        body.passphrase = passphrase;
+    const { json } = await post("/api/call", body);
+    const a = { exit: typeof json.exit === "number" ? json.exit : 70 };
+    if (json.envelope)
+        a.envelope = json.envelope;
+    a.error = str(json.error) || a.envelope?.error || undefined;
+    a.suggestion = a.envelope?.suggestion || str(json.suggestion) || undefined;
+    // One entry for each action: a repeat takes the place of the first, and a success removes it.
+    const key = JSON.stringify([verb, args, plan]);
+    const i = approvals.findIndex((x) => JSON.stringify([x.verb, x.args, x.plan]) === key);
+    if (a.exit === 3 && a.envelope?.ask_user) {
+        approvals.splice(i < 0 ? approvals.length : i, 1, { verb, args, plan, run: a.envelope.ask_user.run, why: a.envelope.ask_user.why });
+    }
+    else if (a.exit === 0 && i >= 0)
+        approvals.splice(i, 1);
+    return a;
+}
+function notBuilt(a) {
+    return a.exit === 70 && /does not implement/.test(a.error ?? "");
+}
+const EXIT_NAMES = {
+    0: "ok", 2: "verify failed", 3: "needs a person", 4: "refused", 5: "conflict",
+    6: "helper unreachable", 64: "usage", 70: "internal",
+};
+// The answer of one action, as text.
+function result(a) {
+    if (notBuilt(a))
+        return el("div", { class: "result" }, "Not built yet in this release.");
+    const ok = a.exit === 0;
+    const box = el("div", { class: "result " + (ok ? "ok" : "bad") }, el("div", {}, (ok ? "Done" : "Exit " + a.exit + " (" + (EXIT_NAMES[a.exit] ?? "?") + ")")
+        + (a.envelope?.changed ? ", changed" : "")));
+    if (a.error)
+        box.append(el("div", {}, a.error));
+    if (a.suggestion)
+        box.append(el("div", { class: "note" }, "Try: ", el("code", {}, a.suggestion)));
+    const ask = a.envelope?.ask_user;
+    if (ask)
+        box.append(el("div", {}, ask.why + " ", el("code", {}, ask.run)));
+    for (const n of a.envelope?.next ?? [])
+        box.append(el("div", { class: "note" }, "Next: " + n));
+    if (a.envelope?.job)
+        box.append(el("div", { class: "note" }, "Job: " + a.envelope.job));
+    if (a.envelope && a.envelope.checks.length)
+        box.append(checkTable(a.envelope.checks));
+    return box;
+}
+function checkTable(checks) {
+    const t = el("table", {}, el("tr", {}, el("th", {}, "Module"), el("th", {}, "Check"), el("th", {}, "Want"), el("th", {}, "Got"), el("th", {}, "")));
+    for (const c of checks) {
+        const info = c.want === "info";
+        // An ok line whose got starts with "warn:" needs watching, not action (docs/parts/guard.md, "The disk wear monitor").
+        const warn = !info && c.ok && c.got.startsWith("warn:");
+        const cls = info ? "info" : warn ? "warn" : c.ok ? "ok" : "bad";
+        t.append(el("tr", {}, el("td", {}, c.module), el("td", { class: "mono" }, c.check), el("td", {}, c.want), el("td", {}, c.got), el("td", { class: cls }, info ? "info" : warn ? "warn" : c.ok ? "ok" : "red")));
+    }
+    return t;
+}
+// ── the passphrase dialog (a hidden input, never window.prompt) ──────────────────────────────────
+function askPassphrase(why) {
+    return new Promise((resolve) => {
+        const input = el("input", { type: "password", autocomplete: "off", required: "" });
+        const form = el("form", { method: "dialog" }, el("p", {}, why), el("p", { class: "note" }, "The approval passphrase, not your macOS password. helperd checks it."), input, el("button", { value: "ok" }, "Approve"), el("button", { value: "cancel", formnovalidate: "" }, "Cancel"));
+        const d = el("dialog", {}, form);
+        document.body.append(d);
+        d.addEventListener("close", () => {
+            const v = d.returnValue === "ok" ? input.value : null;
+            d.remove();
+            resolve(v);
+        });
+        d.showModal();
+    });
+}
+// A Tier 2 action: ask for the passphrase, then call.
+async function tier2(verb, args, plan, why) {
+    const p = await askPassphrase(why);
+    if (p === null)
+        return null;
+    return call(verb, args, plan, p);
+}
+// ── sign-in ──────────────────────────────────────────────────────────────────────────────────────
+async function claim(token) {
+    const r = await post("/api/claim", { token });
+    if (typeof r.json.session === "string") {
+        session = r.json.session;
+        return null;
+    }
+    return str(r.json.error) || "the link was refused";
+}
+function signIn(message) {
+    view++;
+    document.getElementById("nav").hidden = true;
+    const pass = el("input", { type: "password", autocomplete: "current-password", placeholder: "approval passphrase" });
+    const token = el("input", { type: "text", autocomplete: "off", spellcheck: "false", placeholder: "link token (64 hex)", size: "40" });
+    const msg = el("p", { class: "note" }, message ?? "");
+    const f1 = el("form", {}, pass, el("button", {}, "Sign in"));
+    f1.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const r = await post("/api/login", { passphrase: pass.value });
+        pass.value = "";
+        if (typeof r.json.session === "string") {
+            session = r.json.session;
+            location.hash = "#/home";
+            route();
+            return;
+        }
+        msg.textContent = (str(r.json.error) || "sign-in refused") + (r.json.suggestion ? " Try: " + str(r.json.suggestion) : "");
+    });
+    const f2 = el("form", {}, token, el("button", {}, "Use link"));
+    f2.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const e = await claim(token.value.trim());
+        token.value = "";
+        if (e) {
+            msg.textContent = e;
+            return;
+        }
+        location.hash = "#/home";
+        route();
+    });
+    show(el("h1", {}, "Sign in"), msg, el("h2", {}, "First time"), el("p", {}, "Open the one-time link from the install, or run ", el("code", {}, "boldos dashboard link"), " in Terminal on this Mac and open the link it prints. You can also paste its token here."), f2, el("h2", {}, "With the approval passphrase"), f1, el("p", { class: "note" }, "No cookie is set. The session ends when this tab closes or reloads."));
+}
+// The lifeboat's normal rules and its last resort, each with its own mode, and its last kills (status.lifeboat). The wire
+// calls the two "tiers"; this text does not, so they are never read as a risk tier. Empty when it is not installed.
+function lifeboatPanel(d) {
+    const lb = obj(d.lifeboat);
+    if (lb.installed !== true)
+        return [];
+    const mode = (k) => str(lb[k]) || "unknown";
+    const kills = list(lb.recent_kills);
+    const rows = kills.map((k) => {
+        const o = obj(k);
+        const when = typeof o.ts === "number" ? new Date(o.ts).toLocaleString() : "";
+        return el("tr", {}, el("td", {}, when), el("td", {}, str(o.name) || "a process"), el("td", {}, str(o.tier).replace("-", " ")), el("td", {}, str(o.why)));
+    });
+    return [
+        el("h2", {}, "Lifeboat"),
+        el("p", {}, "lifeboat: normal " + mode("mode") + " \u00b7 last resort " + mode("last_resort")),
+        rows.length
+            ? el("table", {}, el("tr", {}, el("th", {}, "When"), el("th", {}, "Process"), el("th", {}, "By"), el("th", {}, "Why")), ...rows)
+            : el("p", { class: "note" }, kills.length === 0 && lb.recent_kills !== null && lb.recent_kills !== undefined
+                ? "No armed kill in the recent log." : "The kill log is not readable."),
+    ];
+}
+// ── screens ──────────────────────────────────────────────────────────────────────────────────────
+async function home() {
+    const at = view;
+    show(el("h1", {}, "Verified state"), el("p", {}, "Loading."));
+    const [st, ver, surv, upd, apl] = await Promise.all([
+        call("status"), call("verify"), call("survive"), call("update"), call("approval"),
+    ]);
+    if (at !== view)
+        return;
+    const d = obj(st.envelope?.data);
+    const last = obj(d.last_change);
+    const state = str(last.state) || "unknown";
+    const checks = ver.envelope?.checks ?? [];
+    const red = checks.filter((c) => !c.ok && c.want !== "info").length;
+    const services = checks.filter((c) => c.module === "services" || c.check.startsWith("row.") || c.check.startsWith("session_agent."));
+    const others = checks.filter((c) => !services.includes(c));
+    const survival = notBuilt(surv)
+        ? el("span", { class: "badge" }, "Survival: not run yet")
+        : surv.exit === 0
+            ? el("span", { class: "badge ok" }, "Survival: " + (str(obj(surv.envelope?.data).summary) || "see report"))
+            : el("span", { class: "badge bad" }, "Survival: " + (surv.error ?? "unknown"));
+    const waiting = list(obj(apl.envelope?.data).approvals);
+    const pending = waiting.length
+        ? el("p", {}, waiting.length + " approval(s) wait for a person. ", el("a", { href: "#/approvals" }, "Open approvals"))
+        : apl.exit === 0 ? el("p", { class: "note" }, "No approvals wait for a person.") : result(apl);
+    show(el("h1", {}, "Verified state"), el("div", { class: "row" }, el("span", { class: "badge" }, "State: " + state), el("span", { class: "badge " + (red || ver.exit !== 0 ? "bad" : "ok") }, red ? red + " red check(s)" : ver.exit === 0 ? "No red checks" : "Checks: unknown"), survival), st.exit === 0 ? null : result(st), str(d.approval_passphrase) === "unset"
+        ? el("p", {}, "No approval passphrase is set. Run ", el("code", {}, "sudo boldos approval passphrase set"), " in Terminal.")
+        : null, state === "needs_decisions" ? el("p", {}, "This Mac waits for its setup decisions. ", el("a", { href: "#/setup" }, "Open setup")) : null, ...lifeboatPanel(d), el("h2", {}, "Checks"), ver.exit === 0 || ver.exit === 2 ? checkTable(others) : result(ver), el("h2", {}, "Service verdicts"), services.length ? checkTable(services) : el("p", { class: "note" }, ver.envelope ? "No supervised rows report yet." : "Unknown: the checks could not be read."), el("h2", {}, "Pending approvals"), pending, el("h2", {}, "Update"), notBuilt(upd) ? el("p", { class: "note" }, "Update checks are not built yet in this release.") : result(upd), ...releaseNotes(obj(upd.envelope?.data)));
+}
+async function setup() {
+    const at = view;
+    show(el("h1", {}, "Setup"), el("p", {}, "Loading."));
+    const [st, apps] = await Promise.all([call("status"), call("app")]);
+    if (at !== view)
+        return;
+    const d = obj(st.envelope?.data);
+    const preset = el("select", {}, el("option", { value: "server" }, "server"), el("option", { value: "shared" }, "shared"), el("option", { value: "personal" }, "personal (my own Mac)"));
+    const filevault = el("select", {}, el("option", { value: "keep" }, "keep as it is"), el("option", { value: "on" }, "on"), el("option", { value: "off" }, "off"));
+    // Asked on a MacBook only: status says laptop_use (null on a desktop). The answer is the preference laptop.use.
+    const onLaptop = str(d.laptop_use) !== "";
+    const laptopUse = el("select", {}, el("option", { value: "stationary" }, "stays plugged in (a server)"), el("option", { value: "portable" }, "travels with me"));
+    if (str(d.laptop_use) === "stationary")
+        laptopUse.value = "stationary";
+    else
+        laptopUse.value = "portable";
+    const name = el("input", { type: "text", placeholder: "lab", pattern: "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", maxlength: "63" });
+    if (str(d.preset))
+        preset.value = str(d.preset);
+    // The preference update.auto, off on a new Mac. No choice changes nothing.
+    const updates = el("select", {}, el("option", { value: "" }, "no change"), el("option", { value: "apply" }, "yes"), el("option", { value: "off" }, "no"));
+    const appBoxes = [];
+    const appRow = el("div", { class: "row" });
+    for (const a of list(obj(apps.envelope?.data).apps)) {
+        const o = obj(a);
+        const box = el("input", { type: "checkbox" });
+        if (o.installed === true) {
+            box.checked = true;
+            box.disabled = true;
+        }
+        appBoxes.push({ id: str(o.id), box });
+        appRow.append(el("label", {}, box, str(o.name) || str(o.id)));
+    }
+    const out = el("div", {});
+    let planId = null;
+    const planBtn = button("Show the plan", async () => {
+        out.replaceChildren(el("p", {}, "Planning."));
+        const asked = preset.value + " " + laptopUse.value;
+        const p = await call("plan", onLaptop ? { preset: preset.value, laptop_use: laptopUse.value } : { preset: preset.value });
+        if (asked !== preset.value + " " + laptopUse.value)
+            return;
+        planId = p.envelope?.plan ?? null;
+        const mods = list(obj(p.envelope?.data).modules);
+        const lines = [];
+        let needYou = 0;
+        for (const m of mods) {
+            const mo = obj(m);
+            // A module with state needs_human is verify-only: BoldOS never applies it. The person does it.
+            const human = str(mo.state) === "needs_human";
+            for (const c of list(mo.changes)) {
+                const co = obj(c);
+                const base = str(mo.name) + ": " + str(co.check) + " is " + str(co.got);
+                if (human) {
+                    needYou++;
+                    lines.push(el("li", { class: "needs-human" }, base + ", but it must be " + str(co.want) + ". BoldOS does not change this. You do it, then run Verify."));
+                }
+                else {
+                    lines.push(el("li", {}, base + ", will be " + str(co.want)));
+                }
+            }
+        }
+        out.replaceChildren(p.exit === 0 ? el("div", {}, el("p", {}, lines.length ? "The plan:" : "Nothing to change for this preset."), el("ul", {}, ...lines), needYou ? el("p", { class: "note" }, needYou + " step(s) need you. The plan leaves them out, and Verify stays red until you do them.") : null, planId ? el("p", { class: "note" }, "Plan " + planId) : null, applyBtn) : result(p));
+    });
+    const applyBtn = button("Apply (asks for the passphrase)", async () => {
+        const args = { preset: preset.value, filevault: filevault.value };
+        if (name.value)
+            args.name = name.value;
+        if (onLaptop)
+            args.laptop_use = laptopUse.value;
+        if (updates.value)
+            args.update_auto = updates.value;
+        const a = await tier2("setup.apply", args, planId, "Setup changes macOS settings on this Mac.");
+        if (!a)
+            return;
+        out.replaceChildren(result(a));
+        if (a.exit !== 0)
+            return;
+        out.append(el("p", {}, "To tell Claude Code and Codex on this Mac about BoldOS, run this in Terminal: ", el("code", {}, "boldos skill install")));
+        for (const { id, box } of appBoxes) {
+            if (!box.checked || box.disabled)
+                continue;
+            out.append(el("p", {}, "Installing " + id + "."));
+            const r = await call("app.install", { app: id });
+            out.append(result(r));
+            if (r.exit !== 0)
+                break;
+        }
+    });
+    // A plan is for the answers it was made with: after a change the person sees a new one before Apply.
+    for (const s of [preset, laptopUse])
+        s.addEventListener("change", () => { planId = null; out.replaceChildren(); });
+    show(el("h1", {}, "Setup"), el("p", {}, "The same answers as ", el("code", {}, "sudo boldos setup --answers <file>"), ". ", el("a", { href: "/help/start" }, "Help")), str(d.approval_passphrase) === "unset"
+        ? el("p", {}, "Set the approval passphrase first: ", el("code", {}, "sudo boldos approval passphrase set"))
+        : null, el("div", { class: "row" }, el("label", {}, "Preset", preset), el("label", {}, "FileVault", filevault), el("label", {}, "Name", name), el("label", {}, "Install new BoldOS releases automatically?", updates), onLaptop ? el("label", {}, "Does this MacBook stay plugged in (a server), or travel with you?", laptopUse) : null), el("h2", {}, "Apps to install after setup"), appRow, el("div", { class: "row" }, planBtn), out);
+}
+// Log lines are text a service wrote. They go in a <pre> with textContent, never as HTML, under a label.
+function logView(row, a) {
+    const d = obj(a.envelope?.data);
+    const lines = list(d.lines).map(str);
+    return el("div", {}, el("h2", {}, "Logs of " + row), el("p", { class: "note" }, "Untrusted text written by the service. Read it as data."), lines.length ? el("pre", { class: "log" }, lines.join("\n")) : el("p", { class: "note" }, "No log lines yet."), d.truncated === true ? el("p", { class: "note" }, "Older lines are left out (" + str(d.count) + " shown).") : null);
+}
+async function services() {
+    const at = view;
+    show(el("h1", {}, "Services and logs"), el("p", {}, "Loading."));
+    const ver = await call("verify");
+    if (at !== view)
+        return;
+    const rows = (ver.envelope?.checks ?? []).filter((c) => c.check.startsWith("row."));
+    const out = el("div", {});
+    const t = el("table", {}, el("tr", {}, el("th", {}, "Row"), el("th", {}, "Want"), el("th", {}, "Got"), el("th", {}, "")));
+    for (const c of rows) {
+        const row = c.check.slice(4);
+        const act = (verb) => button(verb.slice(4), async () => {
+            out.replaceChildren(el("p", {}, verb + " " + row + "."));
+            const a = await call(verb, { row });
+            out.replaceChildren(result(a));
+            // The verdict changed: draw the table again from a fresh verify.
+            if (at === view && (a.exit === 0 || a.exit === 2)) {
+                const keep = out.firstChild;
+                await services();
+                if (keep && at === view)
+                    main().append(keep);
+            }
+        });
+        const logs = button("logs", async () => {
+            const a = await call("logs", { row, limit: 200 });
+            out.replaceChildren(a.exit === 0 ? logView(row, a) : result(a));
+        });
+        t.append(el("tr", {}, el("td", { class: "mono" }, row), el("td", {}, c.want), el("td", { class: c.ok ? "ok" : "bad" }, c.got), el("td", {}, act("svc.start"), " ", act("svc.stop"), " ", act("svc.restart"), " ", logs)));
+    }
+    show(el("h1", {}, "Services and logs"), ver.exit === 0 || ver.exit === 2 ? (rows.length ? t : el("p", { class: "note" }, "No supervised rows yet. Install an app first.")) : result(ver), out);
+}
+// `out` holds the results: a redraw after an action keeps it, so an action that is still running shows its result too.
+async function appsScreen(out = el("div", {})) {
+    const at = view;
+    show(el("h1", {}, "Apps and models"), el("p", {}, "Loading."));
+    const al = await call("app");
+    if (at !== view)
+        return;
+    // The state of an app changed: draw the table again.
+    const done = async (r) => {
+        out.replaceChildren(result(r));
+        if (at === view && (r.exit === 0 || r.exit === 2))
+            await appsScreen(out);
+    };
+    const t = el("table", {}, el("tr", {}, el("th", {}, "App"), el("th", {}, "Summary"), el("th", {}, "Trust"), el("th", {}, "State"), el("th", {}, "")));
+    let ollama = false;
+    for (const a of list(obj(al.envelope?.data).apps)) {
+        const o = obj(a);
+        const id = str(o.id);
+        const installed = o.installed === true;
+        if (id === "ollama" && installed)
+            ollama = true;
+        const run = (verb, label) => button(label, async () => {
+            out.replaceChildren(el("p", {}, label + " " + id + "."));
+            await done(await call(verb, { app: id }));
+        });
+        const purge = el("input", { type: "checkbox" });
+        const remove = button("remove", async () => {
+            const args = { app: id };
+            if (purge.checked)
+                args.purge = true;
+            const r = await tier2("app.remove", args, null, "Remove " + id + (purge.checked ? " and delete its data" : "") + ".");
+            if (r)
+                await done(r);
+        });
+        const acts = installed
+            ? el("td", {}, run("app.start", "start"), " ", run("app.stop", "stop"), " ", remove, " ", el("label", {}, purge, "purge data"))
+            : el("td", {}, run("app.install", "install"));
+        const trust = str(o.tier) === "verified" ? "verified" : "community, untested";
+        t.append(el("tr", {}, el("td", {}, str(o.name) || id), el("td", {}, str(o.summary)), el("td", {}, trust), el("td", {}, installed ? "installed, " + (str(o.desired) || "unknown") : "not installed"), acts));
+    }
+    const model = el("input", { type: "text", placeholder: "llama3.2:1b", pattern: "[a-z0-9._-]+(:[a-z0-9._-]+)?", maxlength: "96" });
+    const pull = el("form", {}, el("label", {}, "Model", model), el("button", {}, "Pull"));
+    pull.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        out.replaceChildren(el("p", {}, "Pulling " + model.value + ". This can take a long time."));
+        out.replaceChildren(result(await call("model.pull", { model: model.value })));
+    });
+    show(el("h1", {}, "Apps and models"), al.exit === 0 ? t : result(al), el("h2", {}, "Models (Ollama)"), ollama ? pull : el("p", { class: "note" }, "Install Ollama to pull models."), out);
+}
+async function approvalsScreen(out = el("div", {})) {
+    const at = view;
+    show(el("h1", {}, "Approvals"), el("p", {}, "Loading."));
+    const al = await call("approval");
+    if (at !== view)
+        return;
+    // The list can be another one after a retry: draw it again.
+    const done = async (r) => {
+        out.replaceChildren(result(r));
+        if (at === view)
+            await approvalsScreen(out);
+    };
+    const waiting = list(obj(al.envelope?.data).approvals).map((x) => {
+        const a = obj(x);
+        return el("li", {}, str(a.verb) + " " + str(a.args) + " (" + str(a.state) + ", expires " + str(a.expires) + "): ", el("code", {}, str(a.run)));
+    });
+    const items = approvals.map((a) => el("li", {}, a.verb + " " + JSON.stringify(a.args) + ": " + a.why + " ", el("code", {}, a.run), " ", button("Retry with the passphrase", async () => {
+        const r = await tier2(a.verb, a.args, a.plan, "Approve " + a.verb + ".");
+        if (r)
+            await done(r);
+    }), " ", button("Retry (approved on a terminal)", async () => {
+        await done(await call(a.verb, a.args, a.plan));
+    })));
+    show(el("h1", {}, "Approvals"), el("p", {}, "A Tier 2 action needs a person. Type the approval passphrase here, or run the ", el("code", {}, "sudo boldos approval ok <id>"), " it shows in Terminal on this Mac and retry. ", el("a", { href: "/help/approvals" }, "Help")), el("h2", {}, "Waiting for a person"), al.exit !== 0 ? result(al)
+        : waiting.length ? el("ul", {}, ...waiting) : el("p", { class: "note" }, "No approvals wait for a person."), el("h2", {}, "Asked for on this page"), items.length ? el("ul", {}, ...items) : el("p", { class: "note" }, "No approvals asked for on this page."), out);
+}
+// ── Apple's sign-in pop-up (docs/parts/signin.md) ────────────────────────────────────────────────────────────
+// Each answer is for the one pop-up shown, with the passphrase typed for it. The code is on the page for a minute, once.
+const CODE_SHOWN_MS = 60000;
+async function appleScreen() {
+    const title = el("h1", {}, "Apple sign-in");
+    show(title, el("p", {}, "Loading."));
+    const a = await call("apple.signin");
+    const d = obj(a.envelope?.data);
+    const again = button("Look again", () => { void appleScreen(); });
+    const note = el("p", { class: "note" }, "BoldOS sees a pop-up on this Mac's own screen only, not one inside a VM.");
+    if (a.exit !== 0 || str(d.state) !== "one") {
+        show(title, a.exit !== 0 ? result(a) : el("p", {}, "No Apple sign-in pop-up is on this Mac's screen."), again, note);
+        return;
+    }
+    const out = el("div", {});
+    const answer = async (verb, why) => {
+        const r = await tier2(verb, { popup: str(d.popup) }, null, why);
+        if (!r)
+            return;
+        buttons.remove();
+        out.replaceChildren(appleAnswer(r));
+    };
+    const buttons = el("div", { class: "row" }, button("Don't Allow", () => { void answer("apple.signin.deny", "Refuse this sign-in."); }), button("Allow", () => { void answer("apple.signin.allow", "Let this sign-in go on. Do it only if you are signing in there now."); }));
+    show(title, el("p", {}, "A sign-in waits for your answer on " + str(d.where) + ". Apple says:"), el("blockquote", {}, ...list(d.texts).map((t) => el("p", {}, str(t)))), el("p", {}, "Allow it only if you are signing in there now."), buttons, out, again, note);
+}
+function appleAnswer(r) {
+    const d = obj(r.envelope?.data);
+    const digits = str(d.digits);
+    if (r.exit !== 0)
+        return result(r);
+    if (!digits)
+        return el("div", { class: "result ok" }, "Refused. The pop-up closed.");
+    const code = el("strong", { class: "mono" }, digits.slice(0, 3) + " " + digits.slice(3));
+    const box = el("div", { class: "result ok" }, el("p", {}, "Allowed. Type this code on the other device: ", code), d.window_closed === true ? null : el("p", { class: "note" }, "Apple's code window is still open on the Mac: press Done there."));
+    window.setTimeout(() => box.replaceChildren("Allowed. The code was shown once and is gone from this page."), CODE_SHOWN_MS);
+    return box;
+}
+// What the offered release changes: the feed's words, as text only (docs/parts/update.md, "Release notes").
+function releaseNotes(data) {
+    if (!str(data.notes))
+        return [];
+    return [el("h3", {}, "What " + str(data.offered) + " changes"), el("pre", {}, str(data.notes))];
+}
+async function update() {
+    const at = view;
+    show(el("h1", {}, "Update"), el("p", {}, "Loading."));
+    const u = await call("update");
+    if (at !== view)
+        return;
+    const out = el("div", {});
+    if (notBuilt(u)) {
+        show(el("h1", {}, "Update"), el("p", { class: "note" }, "Update checks are not built yet in this release."));
+        return;
+    }
+    show(el("h1", {}, "Update"), result(u), ...releaseNotes(obj(u.envelope?.data)), u.envelope?.data !== undefined ? el("pre", {}, JSON.stringify(u.envelope.data, (k, v) => (k === "notes" ? undefined : v), 2)) : null, el("div", { class: "row" }, button("Apply the update", async () => { out.replaceChildren(result(await call("update.apply"))); }), button("Roll back", async () => { out.replaceChildren(result(await call("update.rollback"))); })), out);
+}
+// ── disks (docs/parts/guard.md): the supervisor's per-disk ledger and SMART reading, from `status` ────
+function num(v) {
+    return typeof v === "number" && isFinite(v) ? v : null;
+}
+function bytes(v) {
+    const n = num(v);
+    if (n === null)
+        return "unknown";
+    if (n >= 1e12)
+        return (n / 1e12).toFixed(2) + " TB";
+    if (n >= 1e9)
+        return (n / 1e9).toFixed(1) + " GB";
+    return (n / 1e6).toFixed(0) + " MB";
+}
+function rateText(v) {
+    const r = obj(v);
+    const n = num(r.bytesPerDay);
+    if (n === null)
+        return "not enough data yet";
+    return bytes(n) + " per day" + (r.partial === true ? " (the ledger is younger than the window)" : "");
+}
+function factTable(rows) {
+    const t = el("table", {});
+    for (const [k, v, cls] of rows)
+        t.append(el("tr", {}, el("th", {}, k), el("td", cls ? { class: cls } : {}, v)));
+    return t;
+}
+function diskSection(d) {
+    const w = obj(d.wear);
+    const has = d.wear !== null && d.wear !== undefined;
+    const pct = num(w.percentUsed);
+    const spare = num(w.availableSpare);
+    const thr = num(w.availableSpareThreshold);
+    const media = num(w.mediaErrors);
+    const rising = d.mediaErrorsRising === true;
+    const p = obj(d.projection);
+    const years = num(p.years);
+    const note = str(d.wearNote);
+    const rows = [
+        ["Where", [str(d.location), str(d.bus), str(d.bsd)].filter((x) => x).join(", ") + (d.attached === true ? "" : " (not attached now)")],
+        ["Size", bytes(d.sizeBytes)],
+        ["Written today (UTC)", bytes(d.writtenTodayBytes)],
+        ["Write rate, 7 days", rateText(d.rate7)],
+        ["Write rate, 30 days", rateText(d.rate30)],
+        ["Written since boot", bytes(d.sinceBootWrittenBytes) + (num(d.rateSinceBoot) !== null ? ", " + bytes(d.rateSinceBoot) + " per day" : "")],
+    ];
+    if (!has) {
+        rows.push(["Wear", note || "wear: unknown, no SMART", "info"]);
+    }
+    else {
+        rows.push(["Lifetime written (SMART)", bytes(w.lifetimeWrittenBytes)], ["Rated life used", pct === null ? note || "unknown" : pct + " %", pct !== null && pct >= 80 ? "warn" : undefined], ["Available spare", spare === null ? "unknown" : spare + " %" + (thr === null ? "" : " (threshold " + thr + " %)"),
+            spare !== null && thr !== null && spare < thr ? "warn" : undefined], ["Media errors", media === null ? "unknown" : media + (rising ? ", rising" : ""), media !== null && media > 0 && rising ? "warn" : undefined], ["Temperature", num(w.temperatureC) === null ? "unknown" : num(w.temperatureC) + " °C"], ["Power-on hours", num(w.powerOnHours) === null ? "unknown" : String(num(w.powerOnHours))], ["SMART status", str(w.smartStatus) || "unknown", w.critical === true ? "bad" : undefined], ["Read by", str(w.source) + (num(w.atMs) !== null ? " at " + new Date(num(w.atMs)).toISOString() : "")], ["Life left (estimate)", years === null ? "not projected yet" : years.toFixed(1) + " years (range " + (num(p.low) ?? 0).toFixed(1) + " to " + (num(p.high) ?? 0).toFixed(1) + ")"]);
+    }
+    const days = list(d.days).map(obj);
+    const dayTable = el("table", {}, el("tr", {}, el("th", {}, "Day (UTC)"), el("th", {}, "Written"), el("th", {}, "Read")));
+    for (const x of days)
+        dayTable.append(el("tr", {}, el("td", { class: "mono" }, str(x.day)), el("td", {}, bytes(x.writtenBytes)), el("td", {}, bytes(x.readBytes))));
+    return el("section", {}, el("h2", {}, str(d.name) || "Disk"), factTable(rows), str(p.method) ? el("p", { class: "note" }, "How the estimate is made: " + str(p.method)) : null, days.length ? dayTable : null);
+}
+async function disksScreen() {
+    const at = view;
+    show(el("h1", {}, "Disks"), el("p", {}, "Loading."));
+    const st = await call("status");
+    if (at !== view)
+        return;
+    if (st.exit !== 0) {
+        show(el("h1", {}, "Disks"), result(st));
+        return;
+    }
+    const dk = obj(obj(st.envelope?.data).disks);
+    const disks = list(dk.disks).map(obj);
+    const ledger = obj(dk.ledger);
+    const intro = el("p", { class: "note" }, "Bytes come from each disk's own counters (ioreg), read every minute; wear comes from the disk's SMART health log " +
+        "(diskutil, or smartctl when it is installed), read at most once an hour. No filesystem is walked.");
+    if (!disks.length) {
+        show(el("h1", {}, "Disks"), intro, el("p", {}, "No disk sample yet. The supervisor samples the disks each minute; its status is missing or older than 60 s."));
+        return;
+    }
+    show(el("h1", {}, "Disks"), intro, ...disks.map(diskSection), str(ledger.error) ? el("p", { class: "note" }, "The ledger was not saved: " + str(ledger.error)) : null);
+}
+// ── the router ───────────────────────────────────────────────────────────────────────────────────
+const SCREENS = {
+    "#/home": home, "#/setup": setup, "#/services": services, "#/apps": appsScreen,
+    "#/approvals": approvalsScreen, "#/apple": appleScreen, "#/update": update, "#/disks": disksScreen,
+};
+function route() {
+    if (!session) {
+        signIn();
+        return;
+    }
+    document.getElementById("nav").hidden = false;
+    const at = ++view;
+    const screen = SCREENS[location.hash] ?? home;
+    Promise.resolve(screen()).catch((e) => at === view && show(el("h1", {}, "Error"), el("p", {}, String(e))));
+}
+async function start() {
+    document.getElementById("logout")?.addEventListener("click", async () => {
+        await post("/api/logout", {});
+        session = null;
+        signIn("Signed out.");
+    });
+    window.addEventListener("hashchange", () => void enter());
+    await enter();
+}
+// The page opened, or its hash changed.
+async function enter() {
+    // A one-time link: #claim=<token>. Take it out of the address bar and history at once, then spend it.
+    const m = /^#claim=([0-9a-f]{64})$/.exec(location.hash);
+    if (m) {
+        history.replaceState(null, "", location.pathname + "#/home");
+        const e = await claim(m[1]);
+        if (e && !session) {
+            signIn(e);
+            return;
+        }
+    }
+    route();
+}
+void start();

@@ -1,0 +1,206 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:boldos:schema:response",
+ "title": "A helper response, one JSON line on the socket",
+ "type": "object",
+ "properties": {
+  "v": {
+   "type": "integer",
+   "const": 1,
+   "description": "Wire version."
+  },
+  "id": {
+   "type": "string",
+   "description": "The request id."
+  },
+  "exit": {
+   "type": "integer",
+   "enum": [
+    0,
+    2,
+    3,
+    4,
+    5,
+    6,
+    64,
+    70
+   ],
+   "description": "The exit code the CLI uses."
+  },
+  "envelope": {
+   "type": "object",
+   "properties": {
+    "ok": {
+     "type": "boolean",
+     "description": "True when the command reached its goal."
+    },
+    "action": {
+     "type": "string",
+     "description": "The verb that ran."
+    },
+    "changed": {
+     "type": "boolean",
+     "description": "False on an idempotent repeat."
+    },
+    "job": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "Job id of long work, else null."
+    },
+    "plan": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "Plan id, else null."
+    },
+    "checks": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "module": {
+        "type": "string",
+        "description": "Module or area, for example power or services."
+       },
+       "check": {
+        "type": "string",
+        "description": "Check name inside the module."
+       },
+       "want": {
+        "type": "string",
+        "description": "The wanted value. The text info marks a fact that is never a failure."
+       },
+       "got": {
+        "type": "string",
+        "description": "The observed value."
+       },
+       "ok": {
+        "type": "boolean",
+        "description": "True when got matches want. A line whose want is info is a fact and reads true."
+       },
+       "detail": {
+        "type": "string",
+        "description": "Short evidence for a person."
+       },
+       "severity": {
+        "type": "string",
+        "enum": [
+         "info",
+         "low",
+         "medium",
+         "high"
+        ],
+        "description": "How much the line matters, set by the module. Absent means info. It never changes ok."
+       },
+       "why": {
+        "type": "string",
+        "description": "One line from the module: why the check matters."
+       }
+      },
+      "required": [
+       "module",
+       "check",
+       "want",
+       "got",
+       "ok"
+      ],
+      "additionalProperties": false
+     },
+     "description": "Verify lines for this action."
+    },
+    "next": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Commands to run next."
+    },
+    "ask_user": {
+     "oneOf": [
+      {
+       "type": "null"
+      },
+      {
+       "type": "object",
+       "properties": {
+        "why": {
+         "type": "string",
+         "description": "Why a human is needed."
+        },
+        "run": {
+         "type": "string",
+         "description": "The exact command or action."
+        },
+        "where": {
+         "type": "string",
+         "enum": [
+          "own_terminal",
+          "dashboard",
+          "system_settings"
+         ],
+         "description": "Where the human does it."
+        },
+        "expires": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "description": "When the step stops working (UTC, trailing Z), else null."
+        }
+       },
+       "required": [
+        "why",
+        "run",
+        "where",
+        "expires"
+       ],
+       "additionalProperties": true
+      }
+     ],
+     "description": "Set with exit 3."
+    },
+    "error": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "One-line error, else null."
+    },
+    "suggestion": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "One-line fix, else null."
+    },
+    "data": {
+     "description": "Verb-specific payload."
+    }
+   },
+   "required": [
+    "ok",
+    "action",
+    "changed",
+    "job",
+    "plan",
+    "checks",
+    "next",
+    "ask_user",
+    "error",
+    "suggestion"
+   ],
+   "additionalProperties": true,
+   "description": "The envelope."
+  }
+ },
+ "required": [
+  "v",
+  "id",
+  "exit",
+  "envelope"
+ ],
+ "additionalProperties": true
+}

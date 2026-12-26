@@ -1,0 +1,56 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:boldos:schema:events-meta",
+ "title": "The last line of events --json",
+ "type": "object",
+ "properties": {
+  "meta": {
+   "type": "integer",
+   "const": 1,
+   "description": "Marks the meta line."
+  },
+  "v": {
+   "type": "integer",
+   "const": 1,
+   "description": "Wire version."
+  },
+  "count": {
+   "type": "integer",
+   "description": "Events printed."
+  },
+  "truncated": {
+   "type": "boolean",
+   "description": "True when the limit cut the list."
+  },
+  "more": {
+   "type": "integer",
+   "description": "Matching events the limit cut off."
+  },
+  "next_cursor": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "Pass to --after to resume, else null."
+  },
+  "bad_lines": {
+   "type": "integer",
+   "description": "Lines that did not parse."
+  },
+  "streams": {
+   "type": "object",
+   "description": "Per stream: ok, or missing when it has no directory."
+  }
+ },
+ "required": [
+  "meta",
+  "v",
+  "count",
+  "truncated",
+  "more",
+  "next_cursor",
+  "bad_lines",
+  "streams"
+ ],
+ "additionalProperties": true
+}
