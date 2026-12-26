@@ -5,7 +5,7 @@
 **macOS was not built for your agents.** It was built for a person who sits in front of it. Leave it alone and it goes to
 sleep. Change a setting from a script, and you never really know if it worked.
 
-BoldOS gets a spare Mac ready for them: a Mac mini, or the old MacBook in your drawer. It is not an operating system. It
+BoldOS gets a spare Mac ready for agents: a Mac mini, or the old MacBook in your drawer. It is not an operating system. It
 installs on top of macOS, and nothing gets erased.
 
 > **This is alpha software, and things will break.** Do not put it on your only Mac, or on the Mac you need tomorrow.
@@ -37,8 +37,9 @@ Set up BoldOS on this Mac. Read https://boldos.co/install.md and follow it. Ask 
 
 You type the one `sudo` line yourself. The agent does not need your password.
 
-**What it changes:** with the server or shared preset, sleep goes off (a MacBook: on mains power) and Remote Login (SSH) goes on. It adds background services and
-hidden system accounts. You see the plan before any setting changes. FileVault is your choice: BoldOS records it, and never
+**What it changes:** you pick a preset at setup: `server` (a Mac for your agents only), `shared` (you use it too) or
+`personal`. With `server` or `shared`, sleep goes off (a MacBook: on mains power) and Remote Login (SSH) goes on. BoldOS adds
+background services and hidden system accounts. You see the plan before any setting changes. FileVault is your choice: BoldOS records it, and never
 turns it on or off. With FileVault on, the Mac waits for you to unlock it after a restart.
 
 **To remove it:** `sudo boldos uninstall`. It puts back the settings that it changed, and keeps app data and logs.
@@ -91,36 +92,38 @@ boldos keep add <name> -- <command>   # keep a command of yours running
 ## Build from source
 
 ```sh
-scripts/sup/install-boldos.sh                 # builds s6 and the supervisor offline
 cargo build --release --offline --locked      # the workspace
-sh scripts/ci.sh                              # the gate; must end with "ci: all steps passed"
+sh scripts/ci.sh                              # all checks; must end with "ci: all steps passed"
+scripts/sup/install-boldos.sh                 # optional: s6 and the supervisor, installed in ~/.local/share/boldos
 ```
 
-You need the Xcode Command Line Tools and a Rust toolchain. The build needs no network: s6 (`vendor/s6/`) and the
-Rust crates (`vendor/boldos-crates/`) are vendored.
+You need [rustup](https://rustup.rs) (it fetches the pinned Rust version once), Xcode and Node 24. The Command Line Tools are
+enough to build, but the Swift tests need the full Xcode. Without Node or `shellcheck`, the checks leave some steps out and say
+so. The build itself needs no network: s6 (`vendor/s6/`) and the Rust crates (`vendor/boldos-crates/`) are vendored.
 
 ## Read next
 
 | You are | Read |
 |---|---|
-| An owner | `docs/use.md`, then `docs/hardware.md` |
-| Asking who can reach the Mac, or reporting a security fault | `SECURITY.md` |
-| An AI agent on a BoldOS Mac | `boldos skill` (`share/skill/boldos/SKILL.md`) |
-| Writing a script or a client | `docs/contract.md`, `docs/schemas/` |
-| Working on the code | `docs/architecture.md` (the map), then the part page in `docs/parts/`, and `docs/rust-quality.md` |
+| An owner | [docs/use.md](docs/use.md), then [docs/hardware.md](docs/hardware.md) |
+| Asking who can reach the Mac, or reporting a security fault | [SECURITY.md](SECURITY.md) |
+| An AI agent on a BoldOS Mac | `boldos skill` ([share/skill/boldos/SKILL.md](share/skill/boldos/SKILL.md)) |
+| Writing a script or a client | [docs/contract.md](docs/contract.md), [docs/schemas/](docs/schemas) |
+| Working on the code | [docs/architecture.md](docs/architecture.md) (the map), then the part page in [docs/parts/](docs/parts), and [docs/rust-quality.md](docs/rust-quality.md) |
 
-Some comments and pages name `docs/decisions.md`, `docs/roadmap.md`, `docs/plans/` or `docs/history/`. Those are design notes
-that are not published. You do not need them to use or change BoldOS.
+Some comments and pages name `docs/decisions.md`, `docs/roadmap.md`, `docs/plans/`, `docs/history/` or
+`docs/app-move-vm-test.md`. Those are design notes that are not published. You do not need them to use or change BoldOS.
 
 ## Help and faults
 
-Open an issue: the version (`boldos status`), your Mac and macOS, what you ran and what you saw. A security fault goes another
-way: `SECURITY.md`. Outside code is not accepted yet: `CONTRIBUTING.md`.
+[Open an issue](https://github.com/bold-os/boldos/issues/new/choose): the version (`boldos status`), your Mac and macOS, what you
+ran and what you saw. A security fault goes another way: [SECURITY.md](SECURITY.md). Outside code is not accepted yet:
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-BoldOS is licensed under the **GNU Affero General Public License v3.0 only** (`LICENSE`).
-Third-party components keep their own licenses (`NOTICE`).
+BoldOS is licensed under the **GNU Affero General Public License v3.0 only** ([LICENSE](LICENSE)).
+Third-party components keep their own licenses ([NOTICE](NOTICE)).
 
-The owner may also offer BoldOS under other licenses. So a contribution needs a signed agreement (`CLA.md`); you keep your
-copyright.
+The owner may also offer BoldOS under other licenses. So a contribution needs a signed agreement
+([CLA.md](CLA.md)); you keep your copyright.

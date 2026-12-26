@@ -1,8 +1,7 @@
 # BoldOS architecture: the map
 
 This page is the map. It names each process, who it runs as, and where state lives. Each part has its own page in
-`docs/parts/`. The long design document, with its reasons and rejected options, is
-`docs/history/architecture-v0.1.md`. Decisions are in `docs/decisions.md`.
+`docs/parts/`.
 
 ## The rules that carry the design
 

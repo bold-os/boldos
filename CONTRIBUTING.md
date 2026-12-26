@@ -1,9 +1,9 @@
 # Contributing
 
 A clear bug report helps most: the version (`boldos status`), the Mac and its macOS, what you ran, what you saw, what you
-expected. Security faults go another way: `SECURITY.md`.
+expected. Security faults go another way: [SECURITY.md](SECURITY.md).
 
-**Outside code is not accepted yet.** BoldOS is an alpha with one maintainer. When it is accepted, you sign `CLA.md` once.
+**Outside code is not accepted yet.** BoldOS is an alpha with one maintainer. When it is accepted, you sign [CLA.md](CLA.md) once.
 
 When it is accepted, these are the rules:
 
@@ -14,6 +14,4 @@ When it is accepted, these are the rules:
   it, and what you saw. Name the model, if one wrote it.
 - **Never try a module or a package script on the computer you work on.** They run as root and change it. Use the tests
   or a VM.
-- Run `sh scripts/ci.sh` (`docs/rust-quality.md`).
-
-A workflow that has a write token never runs code from a pull request.
+- Run `sh scripts/ci.sh` with rustup, Xcode and Node 24 ([docs/rust-quality.md](docs/rust-quality.md)).
