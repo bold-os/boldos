@@ -966,7 +966,7 @@ fn needs_approval(ctx: &Ctx, verb: &str, args: &str, plan: Option<&str>, class: 
     let a = match store::pending_approval(&dir, call, now_ms()) {
         Some(a) => a,
         None => {
-            let id = match store::new_id("a") {
+            let id = match store::new_approval_id(&dir, verb, args) {
                 Ok(i) => i,
                 Err(e) => {
                     return fail(

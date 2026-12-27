@@ -2,6 +2,7 @@
 //! so a reader never sees half a file. Ids come from `/dev/urandom` and carry a prefix.
 
 use bold_proto::json::{self, Value};
+use bold_proto::verb::{self, ArgKind, IdKind};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -129,6 +130,52 @@ pub fn ni(x: i64) -> Value {
 /// An approval is bound to the verb, its exact arguments, the plan and the class that asked.
 /// It is single use and lives 10 minutes (`docs/history/architecture-v0.1.md`, "The human factor").
 pub const APPROVAL_TTL_MS: i64 = 10 * 60 * 1000;
+
+/// The longest argument word in an approval id.
+const APPROVAL_WORD_MAX: usize = 32;
+
+/// An approval id that a person can read: the verb, what it acts on, and four hex digits, for example
+/// `disk-clean-caches_0d72`. The words are a label. What the approval binds is in the record, and
+/// `boldos approval ok` shows that. An id that has a record in `dir` is not taken again.
+pub fn new_approval_id(dir: &Path, verb: &str, args: &str) -> io::Result<String> {
+    let label = approval_label(verb, args);
+    for _ in 0..16 {
+        let id = format!("{label}_{}", short_hex()?);
+        if !file_of(dir, &id).exists() {
+            return Ok(id);
+        }
+    }
+    Err(io::Error::other("no free approval id"))
+}
+
+/// `disk.clean` with `{"class":"caches"}` is `disk-clean-caches`: the verb and its first argument that is a name or a
+/// choice, not a digest or a machine-made id. Only `a-z`, `0-9` and single `-`, so it is safe in a file name and a command.
+fn approval_label(verb: &str, args: &str) -> String {
+    let args = json::parse(args).ok();
+    let what = verb::find(verb)
+        .into_iter()
+        .flat_map(|v| v.args)
+        .filter(|a| match a.kind {
+            ArgKind::Enum(_) => true,
+            ArgKind::Id(k) => !matches!(
+                k,
+                IdKind::Sha256 | IdKind::Plan | IdKind::Txn | IdKind::Job | IdKind::Approval
+            ),
+            _ => false,
+        })
+        .find_map(|a| args.as_ref()?.str_of(a.name))
+        .unwrap_or_default();
+    let mut out = String::new();
+    let what: String = what.chars().take(APPROVAL_WORD_MAX).collect();
+    for c in format!("{verb}-{what}").chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            out.push(c);
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').to_string()
+}
 
 /// Where an approval is: asked, then approved by someone, then spent. Only this module moves it, under `SPEND`.
 /// `by`: who approved it, `person` or `delegate <name>` (a delegate the person named).
@@ -356,6 +403,47 @@ pub fn live_approvals(dir: &Path, now_ms: i64) -> Vec<Approval> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_approval_id_says_what_it_is_for() {
+        for (verb, args, want) in [
+            ("disk.clean", r#"{"class":"caches"}"#, "disk-clean-caches"),
+            (
+                "app.remove",
+                r#"{"app":"mes","purge":true}"#,
+                "app-remove-mes",
+            ),
+            (
+                "prefs.set",
+                r#"{"pref":"update.auto","value":"apply"}"#,
+                "prefs-set-update-auto",
+            ),
+            ("apply", "{}", "apply"),
+            // Text that is not a plain word never reaches the id as it is.
+            (
+                "disk.clean",
+                r#"{"class":"../; rm \u001b[2K_"}"#,
+                "disk-clean-rm-2",
+            ),
+            ("disk.clean", "not json", "disk-clean"),
+        ] {
+            assert_eq!(approval_label(verb, args), want, "{verb} {args}");
+        }
+        // The longest label of every verb still passes the id rule that `approval.ok` checks.
+        let ok = verb::find("approval.ok").unwrap();
+        for v in verb::VERBS {
+            let args = Value::Obj(
+                v.args
+                    .iter()
+                    .map(|a| (a.name.to_string(), json::s(&"x".repeat(4096))))
+                    .collect(),
+            );
+            let dir = std::env::temp_dir();
+            let id = new_approval_id(&dir, v.name, &json::to_string(&args)).unwrap();
+            let call = json::obj(vec![("approval", json::s(&id))]);
+            assert!(verb::validate_args(ok, &call).is_ok(), "{id}");
+        }
+    }
 
     #[test]
     fn an_approval_binds_the_sha256_of_its_args() {

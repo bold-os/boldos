@@ -16,7 +16,7 @@ The dashboard asks for the approval passphrase each time. helperd checks it. The
 
 ## Approve on a terminal
 
-A Tier 2 call without the passphrase makes an approval that lives 10 minutes. Run the command it shows, for example `sudo boldos approval ok a_1234abcd`. It shows the action and asks y or n. Then repeat the action. The terminal path is the stronger one: macOS checks your password or Touch ID.
+A Tier 2 call without the passphrase makes an approval that lives 10 minutes. Run the command it shows, for example `sudo boldos approval ok disk-clean-caches_0d72`. The id says what it is for. It shows the action and asks y or n. Then repeat the action. The terminal path is the stronger one: macOS checks your password or Touch ID.
 
 ## Apple's sign-in pop-up
 

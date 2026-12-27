@@ -39,6 +39,12 @@ pub const LR_MIN_PCT_RAM: u64 = 10;
 /// last `LR_GROWTH_POLLS` polls (L9 run 2 on the test Mac: the lifeboat's last line was at 2044 MB free, 2.5 min before the
 /// panic; the no-room trigger needs swap to stop growing first).
 pub const LR_HORIZON_MS: u64 = 120_000;
+/// With more time than this to a full disk, a role uid's process waits for the growth readings that tell who grows
+/// (`Engine::wait_for_readings`). In a VM the trigger came 16 s after the gate opened, and an idle service went (2026-12-26).
+pub const LR_KNOW_TTF_MS: u64 = 60_000;
+/// That wait ends after this long, however late the polls are, and the next one can begin only so long after it began.
+pub const LR_WAIT_MS: u64 = 20_000;
+pub const LR_WAIT_AGAIN_MS: u64 = 300_000;
 /// The early trigger also holds below this much free space on the VM volume while swap still grows.
 pub const LR_EARLY_FREE_MB: u64 = 2048;
 
@@ -214,6 +220,10 @@ pub struct Engine {
     last_window_ms: u64,
     /// The last poll that read every footprint (`reading_due`); 0 before the first.
     last_reading_ms: u64,
+    /// How many readings came one after the other, none older than `growth::MAX_AGE_MS` at the next.
+    readings: u32,
+    /// When the last wait for readings began (`wait_for_readings`).
+    lr_wait_ms: Option<u64>,
     /// The length of the window that closed last (`window_due`), ms; 0 before the first.
     pub last_window_len_ms: u64,
     /// Swap used at the last `LR_GROWTH_POLLS` polls (a ring) and when each was read, how many are filled, and the
@@ -357,6 +367,8 @@ impl Default for Engine {
             next_disk_ms: 0,
             last_window_ms: 0,
             last_reading_ms: 0,
+            readings: 0,
+            lr_wait_ms: None,
             last_window_len_ms: 0,
             swap_hist: [0; LR_GROWTH_POLLS],
             swap_ms: [0; LR_GROWTH_POLLS],
@@ -555,11 +567,6 @@ pub struct LrPick {
     pub group: Option<LrGroup>,
 }
 
-/// Does the tier TAKE the grower of `last_resort_grower` before the role uids' processes? While false it takes the role
-/// uids' largest as before, and the log line names the grower. Do not set it before `tests/stress/kill-order.sh` passes in
-/// a VM: the supervisor starts a killed role row again, and nothing brings back the owner's unsaved work.
-pub const GROWER_FIRST: bool = false;
-
 /// Did the role uids' choosable processes grow together: by `growth::FLAT_BYTES` since the last reading, or in one of
 /// the `growth::FLAT_STEPS` steps before it? Summed, so many small processes that grow a little each count (privilege
 /// review P6). A process with no reading yet counts with its whole footprint: what is not known is not "did not grow".
@@ -572,6 +579,26 @@ fn roles_grew(t: &Table, roles: &[u32]) -> bool {
     };
     sum(&|p| p.reads.since(p.lr_fp)) >= growth::FLAT_BYTES
         || (0..growth::FLAT_STEPS).any(|k| sum(&|p| p.reads.step(k)) >= growth::FLAT_BYTES)
+}
+
+/// Do readings already show that the role uids grow? Unlike `roles_grew`, a process with nothing to compare is no growth.
+pub fn roles_seen_growing(t: &Table, roles: &[u32]) -> bool {
+    (0..growth::FLAT_STEPS).any(|k| {
+        t.procs
+            .iter()
+            .filter(|p| role_row(p, roles) && lr_live(p))
+            .fold(0i64, |a, p| a.saturating_add(p.reads.known_step(k)))
+            >= growth::FLAT_BYTES
+    })
+}
+
+/// `Engine::wait_for_readings`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wait {
+    No,
+    /// This poll is the first of the wait: one log line.
+    Begins,
+    Goes,
 }
 
 /// The exception to "role uids first" (`last_resort_pick`): the role uids hold `min` together but did not grow
@@ -867,8 +894,35 @@ impl Engine {
         if !open || since < growth::GAP_MS {
             return None;
         }
+        self.readings = if since > growth::MAX_AGE_MS {
+            1
+        } else {
+            self.readings.saturating_add(1)
+        };
         self.last_reading_ms = now_ms;
         Some(since)
+    }
+
+    /// Does the kill of a role uid's process wait, because the readings cannot name a grower yet
+    /// (`growth::KNOWN_READINGS`)? Only when the trigger is a forecast with time left (`LR_KNOW_TTF_MS`), the volume is not
+    /// low, and no reading shows that the role uids grow (`roles_grow`). Else, and after `LR_WAIT_MS`, the usual order acts.
+    pub fn wait_for_readings(&mut self, now_ms: u64, s: &Sys, roles_grow: bool) -> Wait {
+        if self.lr_cause != Some(LastResortCause::TimeToFull)
+            || self.lr_ttf_ms.is_none_or(|t| t <= LR_KNOW_TTF_MS)
+            || s.vm_free_mb < LR_EARLY_FREE_MB
+            || self.readings >= growth::KNOWN_READINGS
+            || roles_grow
+        {
+            return Wait::No;
+        }
+        match self.lr_wait_ms.map(|at| now_ms.saturating_sub(at)) {
+            Some(gone) if gone < LR_WAIT_MS => Wait::Goes,
+            Some(gone) if gone < LR_WAIT_AGAIN_MS => Wait::No,
+            _ => {
+                self.lr_wait_ms = Some(now_ms);
+                Wait::Begins
+            }
+        }
     }
 
     /// The bytes a tree must grow in one window to count toward the streak.
@@ -2278,6 +2332,60 @@ mod tests {
     }
 
     #[test]
+    fn a_forecast_with_time_left_waits_for_the_readings_that_name_a_grower() {
+        let th = Thresholds::default();
+        // Swap grows 200 MB per poll of 2 s. The cause and the time come from the trigger itself: `free` MB / 100 MB a second.
+        let forecast = |free: u64| {
+            let s = |k: u64| l9_run_2(free, GB + k * (200 << 20));
+            let mut e = Engine::default();
+            for k in 0..4 {
+                e.last_resort_step(90_000 + k * 2_000, &s(k), &th);
+            }
+            assert_eq!(e.lr_cause, Some(LastResortCause::TimeToFull), "{free}");
+            (e, s(3))
+        };
+        // The gate opens at 100 s: readings at 100, 106, 112 and 118 s, and the fourth one is enough.
+        let (mut e, s) = forecast(8_000);
+        for (now, want) in [
+            (100, Wait::Begins),
+            (106, Wait::Goes),
+            (112, Wait::Goes),
+            (116, Wait::Goes),
+            (118, Wait::No),
+        ] {
+            e.reading_due(now * 1_000, true);
+            assert_eq!(e.wait_for_readings(now * 1_000, &s, false), want, "{now} s");
+        }
+        // Polls so late that each reading starts again: the wait still ends, and the next one begins only 5 minutes later.
+        let (mut late, s) = forecast(8_000);
+        for (now, want) in [
+            (100, Wait::Begins),
+            (140, Wait::No),
+            (180, Wait::No),
+            (400, Wait::Begins),
+        ] {
+            late.reading_due(now * 1_000, true);
+            assert_eq!(
+                late.wait_for_readings(now * 1_000, &s, false),
+                want,
+                "{now} s"
+            );
+        }
+        // Never: a minute or less; under 2 GB free, also when the forecast has time; role uids that grow; another trigger.
+        let (mut soon, s) = forecast(5_900);
+        assert_eq!(soon.wait_for_readings(100_000, &s, false), Wait::No);
+        let (mut low, s) = forecast(8_000);
+        let little = Sys {
+            vm_free_mb: 2_047,
+            ..s
+        };
+        assert_eq!(low.wait_for_readings(100_000, &little, false), Wait::No);
+        assert_eq!(low.wait_for_readings(100_000, &s, true), Wait::No);
+        low.lr_cause = Some(LastResortCause::NoRoom);
+        assert_eq!(low.wait_for_readings(100_000, &s, false), Wait::No);
+    }
+
+    #[test]
     fn the_early_trigger_rules_one_at_a_time() {
         let s = l9_run_2(1_500, 6 * GB);
         assert_eq!(
@@ -2606,6 +2714,23 @@ mod tests {
         let g = last_resort_grower(t, last_resort_min(16 * GB), &[ROLE], 99)?;
         assert_eq!(g.group.map(|g| g.leader), g.group.map(|_| g.row));
         Some(t.procs[g.row].pid)
+    }
+
+    #[test]
+    fn a_first_reading_is_not_yet_growth_of_the_role_uids() {
+        let seen = |mb: &[u64]| {
+            roles_seen_growing(
+                &after(
+                    &[series(10, ROLE, mb), series(12, 501, &[1000, 1400])],
+                    2_000,
+                ),
+                &[ROLE],
+            )
+        };
+        assert!(!seen(&[5000]), "an idle service, read once");
+        assert!(!seen(&[5000, 5000]));
+        assert!(!seen(&[5000, 5020]), "under 32 MB");
+        assert!(seen(&[5000, 5040]));
     }
 
     #[test]

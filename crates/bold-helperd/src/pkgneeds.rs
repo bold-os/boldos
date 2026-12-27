@@ -64,6 +64,8 @@ pub fn exclude(ctx: &Ctx, app: &str, dir: &str, txn: &str) -> Result<Value, Stri
     }
     let o = tmutil::add_exclusion(cfg, None, &path);
     if !o.success() {
+        // The attribute can be there all the same, and the caller undoes only what succeeded.
+        let _ = tmutil::remove_exclusion(cfg, None, &path);
         return Err(format!(
             "tmutil addexclusion: {} {}",
             o.why(),

@@ -64,6 +64,11 @@ impl Rig {
     /// has ended: that look then rightly sees no file and a stopped process (a full gate failed here on 2026-12-22).
     /// `hold`: shell text at the start of the fake launchctl's `print`.
     fn with(launchctl_on: bool, fresh: bool, hold: &str) -> Rig {
+        Rig::sampled(launchctl_on, fresh, hold, Duration::from_millis(100))
+    }
+
+    /// `sample`: the time between two looks of the watchdog.
+    fn sampled(launchctl_on: bool, fresh: bool, hold: &str, sample: Duration) -> Rig {
         let root = std::env::temp_dir().join(format!(
             "bhw{}-{}",
             std::process::id(),
@@ -96,7 +101,7 @@ impl Rig {
             cfg.sup_judge = true;
         }
         cfg.guard_tick = Duration::from_millis(100);
-        cfg.sup_sample = Duration::from_millis(100);
+        cfg.sup_sample = sample;
         cfg.sup_wedge = Duration::from_secs(3600);
         cfg.sup_cont_wait = Duration::from_millis(500);
         cfg.sup_cooldown = Duration::from_secs(3600);
@@ -330,4 +335,25 @@ fn no_answer_from_launchctl_after_sigcont_restarts_nothing() {
         rig.events().contains("guard.sup.recovered")
     });
     assert!(!rig.launchctl_log().contains("kickstart"));
+}
+
+#[test]
+fn a_verify_asked_all_the_time_does_not_keep_the_watchdog_from_looking() {
+    // Longer than one `verify`, so that the calls below come well inside it.
+    let sample = Duration::from_secs(1);
+    let rig = Rig::sampled(true, true, "echo look >> looks; ", sample);
+    let looks = || {
+        std::fs::read_to_string(rig.root.join("looks"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    wait_for("the watchdog's first look", Duration::from_secs(5), || {
+        rig.sup_line().ok
+    });
+    let before = looks();
+    wait_for("two more looks", Duration::from_secs(8), || {
+        rig.sup_line();
+        looks() >= before + 2
+    });
 }

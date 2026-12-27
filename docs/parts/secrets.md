@@ -184,7 +184,7 @@ a list of values. When helperd cannot be reached, or the `redact` limit is hit, 
 - `<state>/vault/` is root-owned, mode 0700. Each secret is one JSON record, mode 0600: the name, the value, the
   dates, the grants, and each replaced value for 24 hours after its rotate. `.fpkey` holds the fingerprint key.
 - Only helperd (root) reads the folder. The owner reaches it only through the verbs.
-- helperd asks Time Machine to skip the folder (`tmutil addexclusion`) on each `add` or `rotate`, best effort.
+- helperd asks Time Machine to skip the folder (`tmutil::add_exclusion`) on each `add` or `rotate`, best effort.
 - **Uninstall keeps the vault.** A plain `sudo boldos uninstall` leaves it. Only `--purge` deletes it.
 
 ## Limits and not verified

@@ -1041,16 +1041,35 @@ impl<'a> Daemon<'a> {
                 row: g.leader,
                 group: Some(g),
             }));
-        // While the role uids hold it but do not grow, a fast grower of another uid goes before them, or is only named.
+        // While the role uids hold it but do not grow, a fast grower of another uid goes before them.
         let grower =
             decide::last_resort_grower(&mut self.cur, min, &self.ld.roles, self.world.own_pgid);
-        let taken = grower.filter(|_| decide::GROWER_FIRST);
-        let Some(LrPick { row, group }) = taken.or(usual) else {
+        let Some(LrPick { row, group }) = grower.or(usual) else {
             return;
         };
         let Some(p) = self.cur.get(row).copied() else {
             return;
         };
+        // Not known yet who grows, and there is time: a role uid's process waits a little.
+        if role >= min && crate::protect::is_role(p.uid, &self.ld.roles) {
+            let grow = decide::roles_seen_growing(&self.cur, &self.ld.roles);
+            match self.engine.wait_for_readings(now, sys, grow) {
+                decide::Wait::No => {}
+                decide::Wait::Goes => return,
+                decide::Wait::Begins => {
+                    self.reason.clear();
+                    let _ = write!(
+                        self.reason,
+                        "last-resort: a process of the role uids waits at most {} s: too few readings to know who grows",
+                        decide::LR_WAIT_MS / 1000
+                    );
+                    lr_why(&mut self.reason, &self.engine);
+                    self.log
+                        .event("skip", lr_mode, now, None, Some(sys), self.reason.as_str());
+                    return;
+                }
+            }
+        }
         self.reason.clear();
         match group {
             None => {
@@ -1098,9 +1117,7 @@ impl<'a> Daemon<'a> {
             );
         }
         if let Some(g) = grower {
-            let pid = self.cur.get(g.row).map_or(0, |p| p.pid);
-            let path = self.world.path_of(pid);
-            lr_grower_why(&mut self.reason, &self.cur, &g, path, role, taken.is_some());
+            lr_grower_why(&mut self.reason, &self.cur, &g, role);
         }
         lr_why(&mut self.reason, &self.engine);
         lr_gap_why(&mut self.reason, &self.engine, sys, now);
@@ -1751,15 +1768,50 @@ mod tests {
         d.last_resort(1, &short, "absent");
         let line = lines(&d).pop().unwrap();
         let why = line.str_of("reason").unwrap();
-        let (first, words) = if decide::GROWER_FIRST {
-            (hog.pid, "before the role uids, which hold".to_string())
-        } else {
-            (idle.pid, format!("log only: pid {} (", hog.pid))
-        };
-        assert_eq!(line.num_of("pid"), Some(f64::from(first)), "{why}");
-        assert!(why.contains(&words), "{why}");
+        assert_eq!(line.num_of("pid"), Some(f64::from(hog.pid)), "{why}");
+        assert!(why.contains("before the role uids, which hold"), "{why}");
         assert!(why.contains("grew 2400 MB in 18 s"), "{why}");
         assert!(why.contains("; gap: "), "the words after it fit: {why}");
+        let _ = std::fs::remove_dir_all(o.rules.parent().unwrap());
+    }
+
+    #[test]
+    fn a_role_process_waits_for_the_readings_once_and_then_goes() {
+        let o = armed("lr-wait");
+        let mut d = daemon_of(&o);
+        d.ld.rules.last_resort = LastResort::DryRun;
+        d.ld.roles = vec![300];
+        let ((_a, mut idle), (_b, mut hog)) = (victim(), victim());
+        (idle.uid, hog.ppid) = (300, idle.pid);
+        d.env.only_tree_of = Some(idle.pid);
+        d.env.last_resort_min_mb = Some(0);
+        d.cur = crate::table::tests::table(&[idle, hog]);
+        d.engine.lr_cause = Some(decide::LastResortCause::TimeToFull);
+        d.engine.lr_ttf_ms = Some(112_000);
+        let s = Sys {
+            vm_free_mb: 7_741,
+            ..sys()
+        };
+        for at in [1_000, 3_000, 20_900] {
+            d.last_resort(at, &s, "absent");
+        }
+        let held = lines(&d);
+        let last = held.last().unwrap();
+        assert_eq!(last.str_of("ev").as_deref(), Some("skip"));
+        let why = last.str_of("reason").unwrap();
+        assert!(why.contains("waits at most 20 s"), "{why}");
+        d.last_resort(21_000, &s, "absent");
+        let all = lines(&d);
+        assert_eq!(all.len(), held.len() + 1, "one line per wait");
+        let pid = all.last().unwrap().num_of("pid");
+        assert_eq!(pid, Some(f64::from(idle.pid)));
+        // A role process that is seen to grow goes at once, also when a new wait could begin.
+        idle.reads.read(100 << 20, 6_000);
+        idle.reads.read(140 << 20, 6_000);
+        d.cur = crate::table::tests::table(&[idle, hog]);
+        d.last_resort(400_000, &s, "absent");
+        let last = lines(&d).pop().unwrap();
+        assert_eq!(last.num_of("pid"), Some(f64::from(idle.pid)));
         let _ = std::fs::remove_dir_all(o.rules.parent().unwrap());
     }
 

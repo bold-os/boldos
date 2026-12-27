@@ -142,6 +142,21 @@ impl Norm {
         None
     }
 
+    /// The length of an approval id at `b[i..]` (`disk-clean-caches_<4 hex>`), if one starts there.
+    fn approval_len(b: &[u8], i: usize) -> Option<usize> {
+        let r = &b[i..];
+        let word = |c: &u8| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-';
+        let n = r.iter().take_while(|c| word(c)).count();
+        let end = n + 5;
+        (n > 1
+            && r[0].is_ascii_lowercase()
+            && r.len() >= end
+            && r[n] == b'_'
+            && all(&r[n + 1..end], is_hex)
+            && (r.len() == end || !(r[end].is_ascii_alphanumeric() || r[end] == b'_')))
+            .then_some(end)
+    }
+
     /// `20261208t220237z` at `r[i..]`.
     fn stamp_at(r: &[u8], i: usize) -> bool {
         r.len() >= i + 16
@@ -182,7 +197,13 @@ impl Norm {
                     i += n;
                     continue;
                 }
-                // `p_`, `a_`, `j_` ids: a letter, `_`, 8 hex digits.
+                if let Some(n) = Self::approval_len(b, i) {
+                    let id = self.id('a', &t[i..i + n]);
+                    out.push_str(&id);
+                    i += n;
+                    continue;
+                }
+                // `p_`, `j_` ids: a letter, `_`, 8 hex digits.
                 if b.len() >= i + 10
                     && b[i].is_ascii_lowercase()
                     && b[i + 1] == b'_'

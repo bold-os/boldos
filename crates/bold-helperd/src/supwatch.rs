@@ -231,7 +231,11 @@ fn observe_with(ctx: &Ctx, w: &Mutex<Watch>, live: bool) -> Health {
         }
     };
     let h = judge(&mut w, &smp, now, ctx.cfg.sup_wedge);
-    w.sampled = Some(now);
+    // Only the watchdog's own look counts for its turn. Before, each `verify` did too: a `verify` every few seconds kept
+    // the watchdog from asking launchd, and after `probe::STALE` the line was red (seen on a real Mac, 2026-12-26).
+    if live {
+        w.sampled = Some(now);
+    }
     w.health = Some(h.clone());
     h
 }

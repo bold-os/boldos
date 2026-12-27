@@ -101,9 +101,9 @@ present growth. It has its own mode key, `last_resort`.
   RAM). The constants are `LR_MIN_BYTES` and `LR_MIN_PCT_RAM` in `decide.rs`.
 - **Role uids first:** while the BoldOS role accounts together hold that floor or more, the victim is the largest
   of their processes, whatever its size.
-- **The grower (log only now):** the one exception to "role uids first". The role uids hold the floor but do not grow,
-  and a process of another uid over the floor grows fast. Then the grower should go first, not a healthy, idle
-  service. See "The grower" below. Today the line only names it.
+- **The grower:** the one exception to "role uids first". The role uids hold the floor but do not grow,
+  and a process of another uid over the floor grows fast. Then the grower goes first, not a healthy, idle
+  service. See "The grower" below.
 - **Group victim:** when no single process reaches the floor, the largest process group whose members together
   reach it. One protected member rules out the whole group.
 - **The kill:** SIGKILL at once. No SIGSTOP and no SIGTERM grace, because there is no time. Never a descendant.
@@ -122,16 +122,21 @@ present growth. It has its own mode key, `last_resort`.
   shorter than 6 s never counts. A process that stopped is out after two flat steps (12 s).
 - **The role uids do not grow:** the sum of their processes rose by less than 32 MB in each of the last 3 steps, and
   since the last reading. Many small processes that grow together are one sum. A process with no reading yet counts with
-  its whole footprint. So nothing changes in the first 18 s of readings, or when nothing is known.
+  its whole footprint. So no grower is known in the first 18 s of readings.
+- **The wait.** When the trigger is only the forecast ("disk full within 120 s"), a role process does not go before the
+  fourth reading. The wait ends at the first poll after 20 s. A `skip` line says so. The next wait can begin 5 minutes later. There is no wait with
+  60 s or less to a full disk, under 2 GB free, when a reading shows that the role uids grow, or for a process that is
+  not of a role uid. The readings are counted from the time the gate opened. So a runaway that starts minutes later, with
+  the gate still open, gets no wait, and the idle service can still go first.
 - **Who:** the largest single grower over the floor. If there is none, the largest process group over the floor whose
   total grows fast. A build whose compilers come and go has a flat total, so it is not a grower. A guest VM is never
   one: it grows while it boots. An idle app is never one.
 - **At the next kill** the same readings hold, because a kill changes none. The next grower goes, and then the usual
   order. Growth of the role uids counts for 18 s, so the order does not turn at each kill.
-- **Log only.** `decide::GROWER_FIRST` is false: the tier still takes the role uids' process, and the line says
-  `log only: pid N (name, uid U) would go first` with the numbers. With true, the grower's line says `before the role
-  uids`. The reason to wait: the supervisor starts a killed role row again, but the owner's unsaved work is gone. And an
-  app of the owner that loads a big model for more than 6 s looks the same as a runaway.
+- **The line** says `before the role uids` with the numbers.
+- **The cost.** The supervisor starts a killed role row again, but the owner's unsaved work in a grower is gone. And an app
+  of the owner that loads a big model for more than 6 s looks the same as a runaway. The tier acts only when swap is about
+  to run out, and a grower that stays takes the memory of each service that goes before it.
 
 **Kernel tables.** The same tier, under the same `last_resort` mode, also acts when a kernel table is nearly full.
 Each key logs one `resource` line when it crosses its line and one when it goes back under it.
@@ -618,9 +623,9 @@ Not verified:
   Not run on Intel.
 - The kernel claims marked as read in the XNU source are not checked against the release kernel.
 - The last-resort tier passed its swap-exhaustion test armed on the test Mac. Most cases had one run each.
-- "The grower" ran in a macOS 27.3 VM with 8 GB (2026-12-26), `tests/stress/kill-order.sh` three times: at the last resort the idle
-  role process went first each time, and the kill line named the growing process of the owner. The trigger was the
-  disk that swap fills, and the owner process still grew by 1.1 to 1.5 GB in 24 s then. The other order (`GROWER_FIRST` true) has not run, and no real Mac has run either.
+- "The grower" ran in a macOS 27.3 VM with 8 GB (2026-12-26), `tests/stress/kill-order.sh`. Without "The wait" the growing
+  process went first in 2 of 3 runs. In the third the trigger came 16 s after the gate opened, and the idle role process
+  went. With the wait it was 6 of 6. No real Mac has run it. A process group as the grower is unit-tested only.
 - The process, thread, file and zone-map kills each ran on the test Mac. Two tables full in the same poll did not.
 - The last-resort tier's use of the rules' `protect` list is unit-tested. It is not run on a Mac.
 - How often the early trigger fires on a busy Mac with no runaway is not measured. A false trigger kills root work.

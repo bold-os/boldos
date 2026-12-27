@@ -64,7 +64,7 @@ fn the_cli_reaches_helperd_over_the_socket() {
     let ask = boldos(&owner, &["module", "repair", "disruptive"]);
     assert_eq!(ask.status.code(), Some(3));
     assert!(
-        text(&ask).contains("run: sudo boldos approval ok a_"),
+        text(&ask).contains("run: sudo boldos approval ok module-repair-disruptive_"),
         "{}",
         text(&ask)
     );
@@ -129,7 +129,10 @@ fn the_cli_reaches_helperd_over_the_socket() {
         .unwrap()
         .str_of("run")
         .unwrap();
-    assert!(run.starts_with("sudo boldos approval ok a_"), "{run}");
+    assert!(
+        run.starts_with("sudo boldos approval ok module-repair-disruptive_"),
+        "{run}"
+    );
     drop(stdin);
     assert!(
         child.wait().unwrap().success(),

@@ -206,6 +206,9 @@ A tier 2 call with no proof does not run. helperd writes an approval record and 
 `ask_user` holds the reason, the exact line for the person (`sudo boldos approval ok <id>`), where to run it, and when
 it expires.
 
+The id says what the approval is for: the verb, its first argument that is a name, and four hex digits, for example
+`disk-clean-caches_0d72` (`store::new_approval_id`). The words are a label only. Read what `approval ok` shows.
+
 The flow:
 
 1. The agent (or the owner without `sudo`) runs the command. It gets exit 3 and `ask_user`.

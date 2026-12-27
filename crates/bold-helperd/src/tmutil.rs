@@ -25,8 +25,24 @@ pub(crate) fn tmutil(
     exec::run_as(c, ids, env, TIMEOUT)
 }
 
-/// `tmutil addexclusion <path>` (sticky), as `ids`. The vault calls it as root; the verbs as the owner.
+/// The attribute that `tmutil addexclusion` sets, and its value: a binary plist with the string `com.apple.backupd`.
+const EXCLUDE_ATTR: &str = "com.apple.metadata:com_apple_backup_excludeItem";
+const EXCLUDE_VALUE: &str = "62706c69737430305f1011636f6d2e6170706c652e6261636b757064\
+    08000000000000010100000000000000010000000000000000000000000000001c";
+
+/// Exclude `path` from Time Machine (sticky), as `ids`. The vault calls it as root; the verbs as the owner.
+///
+/// `tmutil addexclusion` sets one attribute and then waits up to 11 s for Spotlight, on each call where Spotlight does
+/// not index the folder. So BoldOS sets the attribute itself, and `tmutil isexcluded` must show it. When it does not,
+/// `tmutil addexclusion` runs as before.
 pub fn add_exclusion(cfg: &Config, ids: Option<(u32, u32)>, path: &Path) -> exec::Outcome {
+    let mut c = Command::new("/usr/bin/xattr");
+    c.args(["-s", "-w", "-x", EXCLUDE_ATTR, EXCLUDE_VALUE])
+        .arg(path);
+    let set = exec::run_as(c, ids, Vec::<(&str, &str)>::new(), TIMEOUT);
+    if set.success() && is_excluded(cfg, ids, path) == Ok(true) {
+        return set;
+    }
     let p = path.to_string_lossy();
     tmutil(cfg, ids, None, &["addexclusion", &p])
 }

@@ -64,6 +64,28 @@ fn a_failed_time_machine_exclude_is_what_the_read_back_shows() {
     assert_eq!((code, receipt), (bold_proto::ExitCode::VerifyFailed, false));
 }
 
+/// `tmutil addexclusion` waits up to 11 s for Spotlight: it runs only when `isexcluded` does not show the attribute that
+/// BoldOS set itself.
+#[test]
+fn an_exclusion_that_shows_needs_no_slow_tmutil() {
+    let shows = "/usr/bin/xattr -px com.apple.metadata:com_apple_backup_excludeItem \"$2\" | /usr/bin/xxd -r -p \
+                 | /usr/bin/plutil -p - | grep -q com.apple.backupd";
+    for (tag, seen, slow) in [("tmfast", shows, false), ("tmslow", "false", true)] {
+        let script = format!(
+            "case \"$1\" in\n\
+             isexcluded) if {seen}; then echo \"[Excluded]    $2\"; else echo \"[Included]    $2\"; fi ;;\n\
+             addexclusion) touch \"$d/slow\" ;;\nesac\n"
+        );
+        let (mut cfg, root) = rig(tag, "tmutil", &script);
+        cfg.tmutil = root.join("tmutil");
+        let folder = root.join("a folder");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(bold_helperd::tmutil::add_exclusion(&cfg, None, &folder).success());
+        assert_eq!(root.join("slow").exists(), slow, "{tag}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
 /// `disk.tm.exclude` of one place with a fake `tmutil`: `add` is its `addexclusion`, `after` its `isexcluded` once
 /// `$d/added` is there. The exit code, and whether the receipt is there.
 fn tm_exclude(tag: &str, after: &str, add: &str) -> (bold_proto::ExitCode, bool) {

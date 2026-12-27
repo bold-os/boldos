@@ -4,7 +4,7 @@
 //! - **The fact.** When Time Machine has a destination (`tmutil destinationinfo` lists a `Name`), the report gives
 //!   each listed place `backed_up`: `yes` (`tmutil isexcluded` says `[Included]`) or `no` (`[Excluded]`). The check
 //!   runs as the owner and only reads. With no destination, or no `tmutil`, there is no such fact.
-//! - **The verbs.** `disk tm exclude` adds a sticky exclusion (`tmutil addexclusion <path>`, an attribute on the folder,
+//! - **The verbs.** `disk tm exclude` adds a sticky exclusion (`tmutil::add_exclusion`, an attribute on the folder,
 //!   no root needed), as the owner, for one place of a regenerable class. It is asked by default: the owner's
 //!   preference `backup.exclude-regenerable` (`ask` or `free`) decides. `disk tm include` (`tmutil removeexclusion`) undoes
 //!   only an exclusion that has a BoldOS receipt (`<state>/receipts/tm-<place>.json`), the same way as Spotlight's.

@@ -422,7 +422,7 @@ undos, newest first, so a failed install leaves what was there before.
    A package's `session_data` dirs are the owner's instead, made through open directories (above, "The session
    row"; check `session_data`; the undo removes a dir it made while it is empty). For a package app, then its
    install needs, in this order (each with its undo):
-   - **Backup exclusions.** `tmutil addexclusion <path>` (sticky, as root), read back with `tmutil isexcluded`. A
+   - **Backup exclusions.** `tmutil::add_exclusion` (sticky, as root; docs/parts/disk.md), read back with `tmutil isexcluded`. A
      failure fails the install (check `backup_exclude`). Then the Spotlight entry, through `bold-mdexclude`, with a
      receipt (`receipts/spotlight-app-<id>-<dir>.json`). Spotlight is best effort: its result is in the app receipt.
      Each part of the path must be a real directory: a link is refused before `tmutil` sees it.
@@ -899,7 +899,7 @@ A pkg's component receipt also has `payload` and `pkg_id`.
 - The install needs are tested with fake `tmutil`, `bold-mdexclude` and `pfctl`. Not verified on a real Mac: the
   Time Machine and Spotlight exclusions of a data dir, and the pf anchor with a running guest. The anchor text does
   parse with a real `pfctl -n` (a test runs it).
-- `tmutil addexclusion` runs as root on a path below a dir `_boldsvc` owns. helperd checks that no part is a link
+- The Time Machine exclusion is set as root on a path below a dir `_boldsvc` owns. helperd checks that no part is a link
   first, but a link swapped in between the check and the call would get the exclusion. The harm is one excluded
   folder.
 - A delivered secret is a plain-text copy of the vault value, for the app's own rows to read. helperd excludes the

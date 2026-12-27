@@ -636,8 +636,10 @@ in the firmlinked form (`/Users/...`), the form Spotlight stores.
 has `backed_up`: `yes` or `no`, from `tmutil isexcluded`, run as the owner. It only reads. With no destination there
 is no such fact, and `boldos disk` shows no BACKED UP column.
 
-**The verbs** (`crates/bold-helperd/src/tm.rs`) run `tmutil` as the owner. The sticky form (`tmutil addexclusion
-<path>`) sets an attribute on the folder and needs no root.
+**The verbs** (`crates/bold-helperd/src/tm.rs`) run `tmutil` as the owner. The sticky form sets an
+attribute on the folder and needs no root. `tmutil addexclusion` waits up to 11 s for Spotlight on each call where it does
+not index the folder (measured 2026-12-26), so BoldOS sets the attribute with `xattr` and asks `tmutil isexcluded`. Only
+when that does not show it, `tmutil addexclusion` runs. `tmutil removeexclusion` has the same wait and still runs.
 
 - `exclude` takes a place of a regenerable class only (`build-output`, `caches`, `simulators`). Any other place is
   refused (exit 4).

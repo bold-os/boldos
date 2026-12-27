@@ -19,6 +19,41 @@ name: what changes, in a few words
 
 <!-- The next version: add its section just below this line, as "## X.Y.Z". -->
 
+## 0.4.4
+
+This update restarts BoldOS's own services. Your apps keep running, and the Mac does not restart.
+
+memory: a runaway process goes before a healthy BoldOS service
+- Why: when memory and swap were about to run out, the lifeboat stopped a BoldOS service that held a lot of memory (Ollama
+  with a loaded model), also when it did nothing and another program was the one that grew. The program that grew then took
+  the freed memory too. Now a program, or a group of processes that belong together, goes first when it holds at least 1 GB
+  and 10 % of the memory and grew fast for about 20 seconds. Its unsaved work is lost, as with each stop of the lifeboat
+- Only when: swap is about to run out, and the BoldOS services hold a lot of memory but do not grow. This last resort is on
+  from the install, also when the rest of the lifeboat only logs. It is off with the preset `personal` and after
+  `boldos lifeboat disarm`
+- Restarts: nothing
+- Check: `boldos lifeboat` shows each stop with its reason
+
+secrets and apps: no wait of 11 seconds for Spotlight
+- Why: BoldOS keeps the vault and some app folders out of Time Machine. Each time, macOS made it wait for Spotlight: 1 to 2
+  seconds, and 11 seconds where Spotlight is off. To add a secret and to install an app is now that much faster
+- Restarts: nothing
+- Check: `boldos verify` shows the `backup_exclude` lines of your apps in green
+
+approvals: the id says what it is for
+- Why: `sudo boldos approval ok a_0d723062` did not say what you approve. The line is now
+  `sudo boldos approval ok disk-clean-caches_0d72`. It still shows the whole action and asks before it approves
+- Restarts: nothing
+
+checks: `boldos verify` many times in a row does not turn the watchdog red
+- Why: a check every few seconds for a minute kept the watchdog from its own look, and `guard/sup` showed red on a healthy Mac
+- Restarts: nothing
+- Check: `boldos verify` has no red `guard/sup` line
+
+disk report: no more "about -0 KB"
+- Why: the line about build output said "-0 KB" when there was none
+- Restarts: nothing
+
 ## 0.4.3
 
 This update restarts BoldOS's own services. Your apps keep running, and the Mac does not restart. "Restarts" below says

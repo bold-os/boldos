@@ -134,33 +134,15 @@ pub fn lr_gap_why<const N: usize>(b: &mut Buf<N>, e: &Engine, s: &Sys, now: u64)
     }
 }
 
-/// The grower `g` that the last-resort order puts before the role uids (`decide::last_resort_grower`), appended to a
-/// reason. `taken`: it is the victim, and the role uids hold `role` bytes. Else (`decide::GROWER_FIRST` is off) the line
-/// only names it. `path`: its executable.
-pub fn lr_grower_why<const N: usize>(
-    b: &mut Buf<N>,
-    t: &Table,
-    g: &LrPick,
-    path: &[u8],
-    role: u64,
-    taken: bool,
-) {
+/// Why the grower `g` is the victim before the role uids (`decide::last_resort_grower`), which hold `role` bytes: appended
+/// to a reason.
+pub fn lr_grower_why<const N: usize>(b: &mut Buf<N>, t: &Table, g: &LrPick, role: u64) {
     let Some(p) = t.get(g.row) else { return };
-    if taken {
-        let _ = write!(
-            b,
-            "; before the role uids, which hold {} MB together",
-            role >> 20
-        );
-    } else {
-        // Cut: a long name must not push the rest out of the line.
-        let name = std::str::from_utf8(crate::rules::basename(path)).unwrap_or("?");
-        let _ = write!(
-            b,
-            "; log only: pid {} ({name:.40}, uid {}) would go first",
-            p.pid, p.uid
-        );
-    }
+    let _ = write!(
+        b,
+        "; before the role uids, which hold {} MB together",
+        role >> 20
+    );
     let ((grew, ms), holds) = match g.group {
         Some(_) => (p.group_reads.net(), "its process group holds"),
         None => (p.reads.net(), "it holds"),

@@ -6,7 +6,7 @@
 /// The least time between two readings: 3 polls at the watch cadence, as the swap growth (`decide::LR_GROWTH_POLLS`).
 pub const GAP_MS: u64 = 6_000;
 /// A reading older than this says nothing about now (the gate was closed, or the poll loop stood still): start again.
-const MAX_AGE_MS: u64 = 30_000;
+pub const MAX_AGE_MS: u64 = 30_000;
 /// The steps kept.
 const KEEP: usize = 4;
 /// A grower grew fast in this many of the `KEEP` steps. Three, so one jump shorter than `GAP_MS` (a small model load)
@@ -16,6 +16,8 @@ const FAST_STEPS: usize = 3;
 const FAST_MB_MIN: u64 = 1536;
 /// The role uids together did not grow when none of this many last steps, nor the time since, shows `FLAT_BYTES`.
 pub const FLAT_STEPS: usize = 3;
+/// So many readings in a row can name a grower: `FAST_STEPS` and `FLAT_STEPS` steps, and the first has nothing to compare.
+pub const KNOWN_READINGS: u32 = 4;
 pub const FLAT_BYTES: i64 = 32 << 20;
 
 /// The change from one reading to the next. `ms` 0: the first reading, with nothing to compare; `grew` is then the whole
@@ -86,6 +88,14 @@ impl Readings {
     /// The bytes gained in the step `back` readings ago (0: the last one).
     pub fn step(&self, back: usize) -> i64 {
         self.steps.get(back).map_or(0, |s| s.grew)
+    }
+
+    /// `step`, but 0 for a first reading, which has nothing to compare.
+    pub fn known_step(&self, back: usize) -> i64 {
+        self.steps
+            .get(back)
+            .filter(|s| s.ms > 0)
+            .map_or(0, |s| s.grew)
     }
 
     /// The bytes gained since the last reading; with no reading yet, the whole footprint.

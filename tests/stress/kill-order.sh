@@ -5,10 +5,8 @@
 #
 # FOR A THROWAWAY macOS VM (or a dedicated test Mac) ONLY: it runs swap out on purpose, and a lifeboat that does not act
 # in time means a kernel panic. BoldOS installed, `last_resort` armed (what ships), passwordless sudo, no other load.
-#   BOLD_STRESS_DEDICATED=yes sh tests/stress/kill-order.sh                a release with decide::GROWER_FIRST false:
-#       PASS = the first victim is the idle role process, and the kill line names the grower ("log only: pid N").
-#   BOLD_STRESS_DEDICATED=yes ORDER=first sh tests/stress/kill-order.sh    a build with GROWER_FIRST true:
-#       PASS = the first victim is the grower, and the idle role process still runs 10 s later.
+#   BOLD_STRESS_DEDICATED=yes sh tests/stress/kill-order.sh
+# PASS = the first victim is the grower, and the idle role process still runs 10 s later.
 # Run it 3 times: one run proves little. Exit 0 PASS, 1 FAIL, 2 it could not start or no last-resort kill came
 # (inconclusive: a larger RATE_MB or a smaller FREE_MB). The kill lines are in STRESS_OUT.
 # STRESS_SECS (900) the hard stop; HOLD_MB (20 % of RAM, at least 1536) the idle process; RATE_MB (100) the growth per
@@ -18,8 +16,6 @@ STRESS_SECS=${STRESS_SECS:-900}
 . "$(dirname "$0")/lib.sh"
 stress_preflight
 sudo -n true 2>/dev/null || die "needs passwordless sudo"
-ORDER=${ORDER:-log}
-case $ORDER in log|first) ;; *) die "ORDER is log or first" ;; esac
 LB="/Library/Application Support/BoldOS/lifeboat"
 [ "$(sudo -n plutil -extract last_resort raw -o - "$LB/status.json" 2>/dev/null)" = armed ] || die "the lifeboat does not run, or last_resort is not armed"
 role=$(id -u _boldsvc 2>/dev/null) || die "no _boldsvc user"
@@ -55,7 +51,7 @@ full role
 sleep 30   # it is idle now
 /usr/bin/perl "$STRESS_DIR/hog.pl" "$STRESS_DIR" owner 256 "$rate" "$STRESS_SECS" & stress_bg $!
 full owner
-emit "{\"stress\":\"kill-order\",\"order\":\"$ORDER\",\"role_pid\":$(pid_in role),\"role_mb\":$hold,\"owner_pid\":$(pid_in owner),\"owner_mb_s\":$rate,\"ram_mb\":$ram_mb,\"ts\":$(date +%s)}"
+emit "{\"stress\":\"kill-order\",\"role_pid\":$(pid_in role),\"role_mb\":$hold,\"owner_pid\":$(pid_in owner),\"owner_mb_s\":$rate,\"ram_mb\":$ram_mb,\"ts\":$(date +%s)}"
 
 kills() { sudo -n cat "$LB/lifeboat.jsonl" | awk -v s="$t0" -F'"ts":' '/"ev":"kill"/ && /"tier":"last-resort/ { split($2, x, ","); if (x[1] >= s) print }'; }
 while stress_left && runs owner && [ -z "$(kills | head -1)" ]; do sleep 1; done
@@ -66,10 +62,8 @@ first=$(kills | head -1)
 [ -n "$first" ] || { echo "kill-order: INCONCLUSIVE: no last-resort kill" >&2; exit 2; }
 victim=$(printf '%s' "$first" | plutil -extract pid raw -o - -)
 verdict=FAIL
-if [ "$ORDER" = log ]; then
-  case $first in *"log only: pid $(pid_in owner) ("*) [ "$victim" != "$(pid_in role)" ] || verdict=PASS ;; esac
-elif [ "$victim" = "$(pid_in owner)" ] && [ "$role_runs" = true ]; then
+if [ "$victim" = "$(pid_in owner)" ] && [ "$role_runs" = true ]; then
   verdict=PASS
 fi
-emit "{\"stress\":\"kill-order\",\"verdict\":\"$verdict\",\"order\":\"$ORDER\",\"first_victim\":$victim,\"role_runs\":$role_runs,\"ts\":$(date +%s)}"
+emit "{\"stress\":\"kill-order\",\"verdict\":\"$verdict\",\"first_victim\":$victim,\"role_runs\":$role_runs,\"ts\":$(date +%s)}"
 [ "$verdict" = PASS ]
