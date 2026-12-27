@@ -231,6 +231,7 @@ mkd() {
 
 # ---- directory service (dscl) ----
 uid_of() { dscl . -read "/Users/$1" UniqueID 2>/dev/null | awk '{print $2}'; }
+home_of() { dscl . -read "/Users/$1" NFSHomeDirectory 2>/dev/null | awk '{print $2}'; }
 gid_of() { dscl . -read "/Groups/$1" PrimaryGroupID 2>/dev/null | awk '{print $2}'; }
 user_exists() { [ -n "$(uid_of "$1")" ]; }
 group_exists() { [ -n "$(gid_of "$1")" ]; }

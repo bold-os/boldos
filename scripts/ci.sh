@@ -27,8 +27,8 @@
 # The host lane holds what depends on this Mac: the Swift compiler, the SDK, the icon tools, the kernel's structures. The
 # other lanes need only the pinned Rust and Node, so they may run on another Mac and count:
 #   BOLD_GATE_AWAY="<command that runs its arguments on another Mac on HEAD's exact tree>" sh scripts/ci.sh
-# The variable is split at spaces, and `env ... sh scripts/ci.sh --lane <lane>` is put after it: end it with -- if the command needs that.
-# Each lane that ran there must end with exit 0 and one "lane-pass" line that names this tree and this rustc. There a
+# The variable is split at spaces, and `env ... sh scripts/ci.sh --lanes cargo shell misc` is put after it: end it with -- if the
+# command needs that. It is one job there, and its lanes run at once. Each lane that ran there must end with exit 0 and one "lane-pass" line that names this tree and this rustc. There a
 # missing tool is a failure, not a skipped step (BOLD_GATE_STRICT=1); the host lane is strict then too. Exit 75: a lane did not
 # run to its end (the other Mac left), or HEAD moved during the gate.
 # It says nothing about the code: run the gate again. The lanes that passed are kept, by tree and rustc, and do not run again.
@@ -95,13 +95,36 @@ cargo fmt --check -p bold-proto -p boldos-cli -p bold-helper-core -p bold-helper
 step "clippy -D warnings (new crates)"
 cargo clippy --offline --locked -p bold-proto -p boldos-cli -p bold-helper-core -p bold-helperd -p bold-web -p bold-canary -p boldos-app -p bold-launch -p bold-fuzz -p bold-sys -p bold-lifeboat -p bold-lifeboat-contract -p bold-cpu -p bold-guestlink --all-targets -- -D warnings
 
-step "tests (whole workspace but the fuzz crate)"
+step "tests (whole workspace), with a short fuzz run"
 # Every test file and the fuzz run go on after a failure, so one gate shows all of them. The lane still fails.
 _t=0
-cargo test --offline --locked --workspace --exclude bold-fuzz --no-fail-fast || _t=$?
-
-step "fuzz, short run (crates/bold-fuzz: std-only harness, fakes only)"
-BOLD_FUZZ_ITERS="${BOLD_FUZZ_ITERS:-2000}" cargo test --offline --locked -p bold-fuzz --no-fail-fast || _t=$?
+# cargo runs its test programs one after the other, and most of the time each one waits. So: one build, then the slow
+# programs of bold-helperd in two groups beside all the others. The others' list comes from the folder, so a new test file is in it.
+cargo test --offline --locked --workspace --no-run
+if grep -q '^\[\[test\]\]' crates/bold-helperd/Cargo.toml || ls crates/bold-helperd/tests/*/main.rs >/dev/null 2>&1; then
+  echo "ci: bold-helperd has a test program that is no tests/<name>.rs: name it in the groups below, or it does not run" >&2; exit 1
+fi
+_g1="package golden"; _g2="update apps expose"; _g3=""
+for _f in crates/bold-helperd/tests/*.rs; do
+  _n="$(basename "$_f" .rs)"; case " $_g1 $_g2 " in *" $_n "*) ;; *) _g3="$_g3 $_n" ;; esac
+done
+_gd="$(mktemp -d)"
+# shellcheck disable=SC2046,SC2086 # split on purpose: names of test files, with no space in them
+hd_tests() { cargo test --offline --locked -p bold-helperd --no-fail-fast $(printf -- '--test %s ' $1); }
+group() { _gn=$1; shift; _gr=0; "$@" > "$_gd/$_gn" 2>&1 || _gr=$?; echo "$_gr" > "$_gd/$_gn.rc"; }
+rest() {
+  _r=0
+  cargo test --offline --locked -p bold-helperd --no-fail-fast --lib --bins || _r=$?
+  cargo test --offline --locked -p bold-helperd --doc || _r=$?
+  hd_tests "$_g3" || _r=$?
+  cargo test --offline --locked --workspace --exclude bold-fuzz --exclude bold-helperd --no-fail-fast || _r=$?
+  echo "ci: fuzz, short run (crates/bold-fuzz: std-only harness, fakes only)"
+  BOLD_FUZZ_ITERS="${BOLD_FUZZ_ITERS:-2000}" cargo test --offline --locked -p bold-fuzz --no-fail-fast || _r=$?
+  return "$_r"
+}
+group 1 hd_tests "$_g1" & group 2 hd_tests "$_g2" & group 3 rest & wait
+for _i in 1 2 3; do cat "$_gd/$_i"; [ "$(cat "$_gd/$_i.rc" 2>/dev/null)" = 0 ] || _t=1; done
+rm -rf "$_gd"
 
 step "the Rust programs the tests built fit the oldest macOS the pkg takes (names.sh)"
 if xcode-select -p >/dev/null 2>&1; then
@@ -124,6 +147,7 @@ sh tests/modules-cpu.sh
 sh tests/modules-tcc.sh
 sh tests/modules-vm.sh
 sh tests/modules-security.sh
+sh tests/no-macos-update.sh
 sh tests/modules-ssh-keys.sh
 sh tests/modules-net.sh
 sh tests/modules-settings.sh
@@ -302,8 +326,17 @@ case "${1:-}" in
     # The files that were tested must be HEAD's, before and after: else the line would name a tree that did not run.
     if [ "$_was" = yes ] && is_clean && [ "$(git rev-parse HEAD)" = "$GATE_REV" ]; then pass_line "$2"; echo; fi
     exit 0 ;;
+  --lanes) # several lanes at once, for another Mac: each log prints whole when its lane ends, between its two marks
+    shift; T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+    for _l; do
+      ( _rc=0; sh "$ROOT/scripts/ci.sh" --lane "$_l" > "$T/$_l" 2>&1 || _rc=$?
+        _w=0; until mkdir "$T/print" 2>/dev/null || [ "$_w" -ge 300 ]; do sleep 0.1; _w=$((_w + 1)); done
+        echo "ci: ---- lane $_l begin"; cat "$T/$_l"; echo "ci: ---- lane $_l (exit $_rc)"
+        [ "$_rc" = 0 ] || touch "$T/bad"; rmdir "$T/print" 2>/dev/null || true ) &
+    done
+    wait; [ ! -e "$T/bad" ]; exit $? ;;
   "") ;;
-  *) echo "usage: scripts/ci.sh [--lookup [rev] | --record <via> <seconds> <commit> | --lane cargo|shell|misc|host]" >&2; exit 64 ;;
+  *) echo "usage: scripts/ci.sh [--lookup [rev] | --record <via> <seconds> <commit> | --lane cargo|shell|misc|host | --lanes <lane>...]" >&2; exit 64 ;;
 esac
 
 need_files
@@ -319,32 +352,51 @@ LOGS="$(mktemp -d)"
 trap 'rm -rf "$LOGS"' EXIT
 KEPT="$(cd "$(git rev-parse --git-common-dir)" && pwd -P)/gate/lanes"
 kept() { printf '%s/%s.%s' "$KEPT" "$(gate_tree)" "$1"; }
-# One lane on another Mac. The command's own exit code, and its line must be there; a missing line is a failure.
+# The lanes that may leave this Mac, as one job there: a Mac that takes one job at a time would run three jobs in a row.
+# A lane passed when the other Mac says that it ended with 0 and prints its line; a lane that says nothing did not. Each
+# lane's exit code goes to $LOGS/<lane>.rc: 75 when the other Mac left before that lane's end.
 away() {
-  if [ "$(cat "$(kept "$1")" 2>/dev/null)" = "$(pass_line "$1")" ]; then echo "ci: lane $1 already passed on another Mac for this tree and rustc"; return 0; fi
+  _todo=""
+  for _l in cargo shell misc; do
+    if [ "$(cat "$(kept "$_l")" 2>/dev/null)" = "$(pass_line "$_l")" ]; then
+      echo "ci: lane $_l already passed on another Mac for this tree and rustc" > "$LOGS/$_l.log"; echo 0 > "$LOGS/$_l.rc"
+    else _todo="$_todo $_l"; fi
+  done
+  [ -n "$_todo" ] || return 0
   _arc=0
-  # Split on purpose: the variable holds a command and its options.
-  $AWAY env BOLD_GATE_STRICT=1 sh scripts/ci.sh --lane "$1" > "$LOGS/$1.away" 2>&1 || _arc=$?
-  cat "$LOGS/$1.away"
-  [ "$_arc" = 0 ] || return "$_arc"
-  if ! grep -qxF "$(pass_line "$1")" "$LOGS/$1.away"; then
-    echo "ci: lane $1 ended with 0 but did not say '$(pass_line "$1")': it does not count" >&2; return 1
-  fi
-  mkdir -p "$KEPT"; pass_line "$1" > "$(kept "$1")"
+  # Split on purpose: the variable holds a command and its options, and _todo the lanes.
+  $AWAY env BOLD_GATE_STRICT=1 sh scripts/ci.sh --lanes $_todo > "$LOGS/away" 2>&1 || _arc=$?
+  # A lane's part: from its first mark to its last one, because the misc lane tests this script and prints marks too.
+  _green=yes
+  for _l in $_todo; do
+    awk -v b="ci: ---- lane $_l begin" -v e="ci: ---- lane $_l (exit " '
+      $0 == b && !from { from = NR } index($0, e) == 1 { to = NR } { l[NR] = $0 }
+      END { if (from) for (n = from; n <= (to ? to : NR); n++) print l[n] }' "$LOGS/away" > "$LOGS/$_l.log"
+    [ "$(tail -n 1 "$LOGS/$_l.log")" = "ci: ---- lane $_l (exit 0)" ] && grep -qxF "$(pass_line "$_l")" "$LOGS/$_l.log" || _green=no
+  done
+  # Every lane is green and the command still failed: nobody knows why, so none counts. 75 is a cut after the last lane.
+  _trust=yes; if [ "$_green" = yes ] && [ "$_arc" != 0 ] && [ "$_arc" != 75 ]; then _trust=no; fi
+  for _l in $_todo; do
+    if [ "$_trust" = yes ] && [ "$(tail -n 1 "$LOGS/$_l.log")" = "ci: ---- lane $_l (exit 0)" ] && grep -qxF "$(pass_line "$_l")" "$LOGS/$_l.log"; then
+      mkdir -p "$KEPT"; pass_line "$_l" > "$(kept "$_l")"; echo 0 > "$LOGS/$_l.rc"; continue
+    fi
+    _r=1; if [ "$_arc" = 75 ] && ! tail -n 1 "$LOGS/$_l.log" | grep -q "^ci: ---- lane $_l (exit "; then _r=75; fi
+    echo "$_r" > "$LOGS/$_l.rc"
+    [ -s "$LOGS/$_l.log" ] || cat "$LOGS/away" > "$LOGS/$_l.log"
+    echo "ci: lane $_l did not end with 0 and '$(pass_line "$_l")' (the command's exit: $_arc): it does not count" >> "$LOGS/$_l.log"
+  done
 }
-# Each lane is one background run; its exit code is the lane's result.
 VIA=full
-if [ -n "$AWAY" ]; then BOLD_GATE_STRICT=1; export BOLD_GATE_STRICT; fi
-for _l in cargo shell misc host; do
-  if [ -n "$AWAY" ] && [ "$_l" != host ]; then VIA="cargo, shell and misc on another Mac; host here"; away "$_l" > "$LOGS/$_l.log" 2>&1 &
-  else sh "$ROOT/scripts/ci.sh" --lane "$_l" > "$LOGS/$_l.log" 2>&1 & fi
-  eval "PID_$_l=$!"
-done
+here() { _hrc=0; sh "$ROOT/scripts/ci.sh" --lane "$1" > "$LOGS/$1.log" 2>&1 || _hrc=$?; echo "$_hrc" > "$LOGS/$1.rc"; }
+if [ -n "$AWAY" ]; then
+  BOLD_GATE_STRICT=1; export BOLD_GATE_STRICT; VIA="cargo, shell and misc on another Mac; host here"
+  here host & away & wait
+else for _l in cargo shell misc host; do here "$_l" & done; wait; fi
 FAIL=""; LEFT=""
 for _l in cargo shell misc host; do
-  eval "_p=\$PID_$_l"
-  if wait "$_p"; then _rc=0; else _rc=$?; if [ "$_rc" = 75 ] && [ -n "$AWAY" ] && [ "$_l" != host ]; then LEFT="$LEFT $_l"; else FAIL="$FAIL $_l"; fi; fi
-  echo "ci: ---- lane $_l (exit $_rc) ----"; cat "$LOGS/$_l.log"
+  _rc="$(cat "$LOGS/$_l.rc" 2>/dev/null || echo 1)"
+  if [ "$_rc" = 75 ] && [ -n "$AWAY" ] && [ "$_l" != host ]; then LEFT="$LEFT $_l"; elif [ "$_rc" != 0 ]; then FAIL="$FAIL $_l"; fi
+  echo "ci: ---- lane $_l: exit $_rc ----"; cat "$LOGS/$_l.log"
 done
 if [ -n "$FAIL" ]; then echo "ci: FAILED lane(s):$FAIL" >&2; exit 1; fi
 if [ -n "$LEFT" ]; then echo "ci: NOT RUN TO THE END:$LEFT. No result; run the gate again" >&2; exit 75; fi

@@ -200,7 +200,7 @@ impl World {
                 mb.saturating_mul(1 << 20)
             });
         let int = |n: &std::ffi::CStr| bold_sys::sysctl_int_c(n);
-        let files = bold_lifeboat_contract::swap::Files::read(int);
+        let files = bold_lifeboat_contract::swap::Files::read(int, total);
         // statvfs can wait on a wedged volume: it stays here (it is not a write), and its time is kept.
         let t_disk = std::time::Instant::now();
         let vm_free = bold_sys::free_bytes(bold_lifeboat_contract::swap::VM_VOLUME)

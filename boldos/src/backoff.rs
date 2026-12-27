@@ -7,9 +7,9 @@
 //!   * exit 78 (`EX_CONFIG`) → `failed` at once;
 //!   * a memory kill of a row (any tier but `core`) or of its child that the lifeboat's kill record (`kills.json`) explains is
 //!     `hold` (no failure counted) until the lifeboat is calm again (`record_exit` decides; 2026-11-04).
-//!   * a lifeboat kill of the row's own process (pid + start time in `lifeboat.jsonl`) under memory
+//!   * a lifeboat kill of the row's own process (pid + start time in `lifeboat.jsonl` or `kills.json`) under memory
 //!     pressure is `hold` for a row of any tier until the record rule AND the supervisor's own memory
-//!     guard read normal (`lifeboat_exit` decides; 2026-12-12, after L9 on the test Mac).
+//!     guard read normal (`lifeboat_exit` and `record_exit` decide; 2026-12-12, after L9 on the test Mac).
 //!
 //! Under s6 this runs in `bold finish` (the service dir's ./finish), once per exit, so the policy
 //! holds even while the controller is down.
@@ -79,26 +79,54 @@ pub fn holds_for(why: &str, acting: bool) -> bool {
 /// Three outcomes, like `lifeboat_exit` (round-2 #26, 2026-12-14): `Hold` a memory kill (`holds_for`), or, with no listed
 /// kill, a SIGKILL while the lifeboat is acting (the list may have missed it); `Count` a listed kill that is not one (the
 /// record names this process, and its CPU or disk kind is the answer: no later rule may make it a shed); `None` when the
-/// record does not explain the exit. Pure.
+/// record does not explain the exit.
+///
+/// A record that names this exact process (its pid and its start time, both known) is as good as the lifeboat's own line:
+/// `HoldBy::Lifeboat`, which also holds a `core` row. The record is written before the SIGTERM and the line after it, so a
+/// row that ends at once is judged with the record alone (2026-12-26). Two exceptions stay `HoldBy::Record`:
+///   - `runaway`: the line judges it by the kernel's level, which the record does not have;
+///   - an end by another signal than the lifeboat's own two (a crash).
+///
+/// The record also lists a kill that the lifeboat took back a moment later, because the process had ended by itself: such
+/// an end is held too, `HOLD_MAX_MS` at most. Pure.
 pub fn record_exit(signal: Option<&str>, pid: Option<i32>, start_us: Option<u64>, record: &KillRecord, now: f64) -> Option<LifeboatExit> {
     if let Some(pid) = pid {
         let start_s = start_us.map(|s| (s / 1_000_000) as i64);
         let recent = |k: &&RecordedKill| now - k.ts < KILL_WINDOW_MS;
-        let own = record.kills.iter().filter(recent).find(|k| {
-            k.pid == pid && (k.start_s == 0 || start_s.is_none_or(|s| s.abs_diff(k.start_s) <= 1))
-        });
+        let own = own_kill(pid, start_s, record, now);
         let child = || record.kills.iter().filter(recent).find(|k| {
             k.pgid == pid && k.pid != pid && start_s.is_none_or(|s| k.ts >= (s - 1) as f64 * 1000.0)
         });
+        let exact = by_lifeboat(signal) && own.is_some_and(|k| k.start_s != 0 && start_s.is_some() && k.why != "runaway");
+        let by = if exact { HoldBy::Lifeboat } else { HoldBy::Record };
         if let Some((k, whom)) = own.map(|k| (k, "it")).or_else(|| child().map(|k| (k, "its child"))) {
             let why = if k.why.is_empty() { "?" } else { k.why.as_str() };
             return Some(match holds_for(&k.why, record.acting) {
-                true => LifeboatExit::Hold(HoldBy::Record, format!("the kill record names {whom} ({why})")),
+                true => LifeboatExit::Hold(by, format!("the kill record names {whom} ({why})")),
                 false => LifeboatExit::Count(format!("the kill record names {whom} ({why}): counted")),
             });
         }
     }
     (signal == Some("SIGKILL") && record.acting).then(|| LifeboatExit::Hold(HoldBy::Record, "SIGKILL while the lifeboat is acting".into()))
+}
+
+/// The listed kill of the process itself.
+fn own_kill(pid: i32, start_s: Option<i64>, record: &KillRecord, now: f64) -> Option<&RecordedKill> {
+    record.kills.iter().find(|k| {
+        now - k.ts < KILL_WINDOW_MS && k.pid == pid && (k.start_s == 0 || start_s.is_none_or(|s| s.abs_diff(k.start_s) <= 1))
+    })
+}
+
+/// Can the exit come from the lifeboat's own two signals? A service that handles SIGTERM ends with a code.
+fn by_lifeboat(signal: Option<&str>) -> bool {
+    matches!(signal, None | Some("SIGTERM" | "SIGKILL"))
+}
+
+/// Does the record name this exact process with a `runaway` kill? Only the lifeboat's line has the kernel's level that judges
+/// it, and the line comes after the SIGTERM: `finish` looks for it once more before the record decides. Pure.
+pub fn line_decides(signal: Option<&str>, pid: Option<i32>, start_us: Option<u64>, record: &KillRecord, now: f64) -> bool {
+    let (Some(pid), Some(start)) = (pid, start_us) else { return false };
+    by_lifeboat(signal) && own_kill(pid, Some((start / 1_000_000) as i64), record, now).is_some_and(|k| k.start_s != 0 && k.why == "runaway")
 }
 
 /// The pid record and the lifeboat read the same kernel start time (`p_start`) two ways; allow 1 ms between them.
@@ -208,7 +236,7 @@ pub fn on_exit(row: &Row, failures: &[f64], pauses: u32, exit: &Exit, oom: Optio
     if exit.code == Some(EX_CONFIG) {
         return Decision { failures, pauses, action: Action::Failed, why: "exit 78 (EX_CONFIG): config error, not retried".into() };
     }
-    // A core row is held only when the lifeboat's own line names its process, or the kernel chose the victim.
+    // A core row is held only when the lifeboat's line or record names its exact process, or the kernel chose the victim.
     if let Some((by, why)) = oom.filter(|(by, _)| *by != HoldBy::Record || row.tier != "core") {
         let until = if by == HoldBy::Lifeboat { "memory pressure is normal" } else { "the lifeboat is calm" };
         return Decision { failures, pauses, action: Action::Hold(by), why: format!("{why}: held until {until}") };
@@ -437,9 +465,9 @@ mod tests {
         let start_us = Some(1_810_999_000u64 * 1_000_000 + 400_000);
         let r = rec(false, false, &[(4321, 1_810_999_000, now - 60_000.0, "policy")]);
         let hit = record_kill(Some("SIGKILL"), Some(4321), start_us, &r, now).expect("listed kill");
-        assert!(hit.0 == HoldBy::Record && hit.1.contains("policy"));
+        assert!(hit.0 == HoldBy::Lifeboat && hit.1.contains("policy"));
         let held = on_exit(&server(), &[], 0, &Exit { code: None, signal: Some("SIGKILL".into()), started_at: now - 3000.0, at: now }, Some(hit));
-        assert_eq!(held.action, Action::Hold(HoldBy::Record));
+        assert_eq!(held.action, Action::Hold(HoldBy::Lifeboat));
         assert!(held.failures.is_empty(), "a memory kill is not a failure");
         // The listed kill holds even as a SIGTERM.
         assert!(record_kill(Some("SIGTERM"), Some(4321), start_us, &r, now).is_some());
@@ -448,6 +476,41 @@ mod tests {
         assert!(record_kill(Some("SIGKILL"), Some(4321), Some(1_811_000_500u64 * 1_000_000), &r, now).is_none(), "pid reused");
         let old = rec(false, false, &[(4321, 1_810_999_000, now - 11.0 * 60_000.0, "policy")]);
         assert!(record_kill(Some("SIGKILL"), Some(4321), start_us, &old, now).is_none(), "older than 10 min");
+    }
+
+    /// The hub is `core`. The lifeboat writes kills.json, sends SIGTERM and only then writes its line: `finish` finds the
+    /// record alone. Each such stop counted as a crash, and five in 10 min paused the hub.
+    #[test]
+    fn a_core_row_is_held_when_the_record_alone_names_its_exact_process() {
+        let core = Row::test("srv-core", "server", "core");
+        let start_s = 1_810_999_000i64;
+        // Five memory kills in 10 min; `code`: the hub handles SIGTERM and ends with a code.
+        let five = |row_start: Option<u64>, listed: i64, pgid: i32, why: &str| {
+            let (mut failures, mut pauses, mut last) = (Vec::new(), 0, None);
+            for i in 0..5 {
+                let at = T0 + f64::from(i) * 60_000.0;
+                let mut r = rec(true, true, &[(if pgid == 0 { 4321 } else { 9999 }, listed, at - 300.0, why)]);
+                r.kills[0].pgid = pgid;
+                let (code, signal) = if i % 2 == 0 { (None, Some("SIGTERM")) } else { (Some(143), None) };
+                let oom = record_kill(signal, Some(4321), row_start, &r, at);
+                let d = on_exit(&core, &failures, pauses, &Exit { code, signal: signal.map(String::from), started_at: at - 30_000.0, at }, oom);
+                (failures, pauses, last) = (d.failures, d.pauses, Some(d.action));
+            }
+            (failures.len(), pauses, last.unwrap())
+        };
+        let start = Some(start_s as u64 * 1_000_000 + 400_000);
+        assert_eq!(five(start, start_s, 0, "policy"), (0, 0, Action::Hold(HoldBy::Lifeboat)));
+        // Negative controls: these do not name the exact process, or are no memory kill. A core row counts them.
+        let paused = (5, 1, Action::Restart(PAUSES_MIN[0] * 60_000.0));
+        assert_eq!(five(None, start_s, 0, "policy"), paused, "the row's start is not known");
+        assert_eq!(five(start, 0, 0, "policy"), paused, "the record has no start");
+        assert_eq!(five(start, start_s + 50, 0, "policy"), paused, "a reused pid");
+        assert_eq!(five(start, start_s + 50, 4321, "policy"), paused, "its child");
+        assert_eq!(five(start, start_s, 0, "cpu-spin"), paused, "a CPU kill");
+        assert_eq!(five(start, start_s, 0, "runaway"), paused, "the line decides on a runaway");
+        let r = rec(true, true, &[(4321, start_s, T0 - 300.0, "policy")]);
+        let by = |signal| record_kill(signal, Some(4321), start, &r, T0).unwrap().0;
+        assert_eq!([by(None), by(Some("SIGKILL")), by(Some("SIGSEGV"))], [HoldBy::Lifeboat, HoldBy::Lifeboat, HoldBy::Record]);
     }
 
     #[test]

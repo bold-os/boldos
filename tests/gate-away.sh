@@ -16,15 +16,18 @@ S
 sed "/^# ---- drive/r $T/lanes" "$ROOT/scripts/ci.sh" > "$R/scripts/ci.sh"
 cat > "$T/bin/away" <<'S'
 #!/bin/sh
-for l; do :; done
-case "$MODE:$l" in
-  leaves:cargo) echo "cut off"; exit 75 ;;
-  fails:shell) exit 3 ;;
-  silent:misc) exit 0 ;;
-  rustc:cargo) "$@" | sed 's/ rustc=.*/ rustc=rustc 0.0.1/' ;;
-  tree:cargo) "$@" | sed 's/ tree=[0-9a-f]*/ tree=0000/' ;;
-  noisy:cargo) "$@" | sed 's/^ci: lane-pass/x &/' ;;
-  after:cargo) "$@"; exit 3 ;;
+# without <lane> <command...>: the command, with that lane left out
+without() { _x=$1; shift; _n=$#; while [ "$_n" -gt 0 ]; do _a=$1; shift; [ "$_a" = "$_x" ] || set -- "$@" "$_a"; _n=$((_n - 1)); done; "$@"; }
+case "$*" in *${MODE#*:}*) ;; *) exec "$@" ;; esac
+case "$MODE" in
+  leaves:cargo) without cargo "$@"; echo "cut off"; exit 75 ;;
+  fails:shell) without shell "$@"; exit 3 ;;
+  silent:misc) without misc "$@"; exit 0 ;;
+  rustc:cargo) "$@" | sed 's/^\(ci: lane-pass cargo .*\) rustc=.*/\1 rustc=rustc 0.0.1/' ;;
+  tree:cargo) "$@" | sed 's/^\(ci: lane-pass cargo\) tree=[0-9a-f]*/\1 tree=0000/' ;;
+  noisy:cargo) "$@" | sed 's/^ci: lane-pass cargo/x &/' ;;
+  after:cargo) "$@" | sed 's/^\(ci: ---- lane cargo\) (exit 0)/\1 (exit 3)/'; exit 3 ;;
+  odd:--lanes) "$@"; exit 3 ;;
   *) "$@" ;;
 esac
 S
@@ -50,12 +53,12 @@ run "all four here" - 0 yes 'cargo here,host here,misc here,shell here,'
 run "three on another Mac, host here" ok 0 yes "$all"
 grep -q 'on another Mac' "$GATE_REC"/*.json || { bad=1; echo "  FAIL the record does not say where the lanes ran"; }
 run "lanes that passed do not run again" ok 0 yes 'host 1,'
-fresh; run "a red lane there fails the gate" fails 1 no 'cargo 1,host 1,misc 1,'
-fresh; run "exit 0 without its line does not count" silent 1 no 'cargo 1,host 1,shell 1,'
-fresh; run "another rustc does not count" rustc 1 no "$all"
-fresh; run "another tree does not count" tree 1 no "$all"
+fresh; run "a red lane there fails the gate" fails:shell 1 no 'cargo 1,host 1,misc 1,'
+fresh; run "exit 0 without its line does not count" silent:misc 1 no 'cargo 1,host 1,shell 1,'
+fresh; run "another rustc does not count" rustc:cargo 1 no "$all"
+fresh; run "another tree does not count" tree:cargo 1 no "$all"
 fresh; export NEED_TOOL=1; run "a step skipped there is a failure" ok 1 no "$all"; unset NEED_TOOL
-fresh; run "the other Mac left: no result" leaves 75 no 'host 1,misc 1,shell 1,'
+fresh; run "the other Mac left: no result" leaves:cargo 75 no 'host 1,misc 1,shell 1,'
 run "and then only the lane that is left runs" ok 0 yes 'cargo 1,host 1,'
 export HOST_RC=1; run "a red host lane fails the gate" ok 1 no 'host 1,'
 HOST_RC=75; run "a host lane never counts as left" ok 1 no 'host 1,'; unset HOST_RC
@@ -84,8 +87,9 @@ for f in "$GATE_REC/lanes"/*; do sed 's/ rustc=.*/ rustc=rustc 0.0.1/' "$f" > "$
 run "a kept lane of another rustc runs again" ok 0 yes "$all"
 for f in "$GATE_REC"/*.json; do sed 's/"toolchain":"[^"]*"/"toolchain":"other"/' "$f" > "$T/k"; cp "$T/k" "$f"; done
 _k=0; if sh scripts/ci.sh --lookup >/dev/null 2>&1; then _k=1; fi; say "$_k" "a record of another toolchain is not found"
-fresh; run "its line inside another line does not count" noisy 1 no "$all"
-fresh; run "its line and then a failure does not count" after 1 no "$all"
+fresh; run "its line inside another line does not count" noisy:cargo 1 no "$all"
+fresh; run "every lane green and the command fails: none counts" odd:--lanes 1 no "$all"
+fresh; run "its line and then a failure does not count" after:cargo 1 no "$all"
 fresh; export CARGO_DO='echo x > new'; run "a lane that changes the files does not count" ok 1 no "$all"; unset CARGO_DO; rm new
 export HOST_DO='echo x > new'; run "changed files at the end: no record" - 0 no 'cargo here,host here,misc here,shell here,'; rm new
 echo x > new; HOST_DO='rm new'; run "changed files at the start: no record" - 0 no 'cargo here,host here,misc here,shell here,'; unset HOST_DO

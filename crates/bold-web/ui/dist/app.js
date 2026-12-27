@@ -463,7 +463,7 @@ async function appsScreen(out = el("div", {})) {
         const acts = installed
             ? el("td", {}, run("app.start", "start"), " ", run("app.stop", "stop"), " ", remove, " ", el("label", {}, purge, "purge data"))
             : str(o.needs_secret) ? el("td", { class: "note" }, "needs a secret: ", el("code", {}, "boldos secret add " + str(o.needs_secret)))
-                : o.installable === false ? el("td", { class: "note" }, "not in this package") : el("td", {}, run("app.install", "install"));
+                : o.installable === false ? el("td", { class: "note" }, str(o.why_not) || "not in this package") : el("td", {}, run("app.install", "install"));
         const trust = str(o.tier) === "verified" ? "verified" : "community, untested";
         t.append(el("tr", {}, el("td", {}, str(o.name) || id), el("td", {}, str(o.summary)), el("td", {}, trust), el("td", {}, installed ? "installed, " + (str(o.desired) || "unknown") : "not installed"), acts));
     }

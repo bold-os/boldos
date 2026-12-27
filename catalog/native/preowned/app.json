@@ -5,6 +5,7 @@
   "summary": "Transcription, speech, chat and embeddings from the models built into macOS (preowned)",
   "tier": "verified",
   "bundled": "preowned",
+  "apple_silicon": true,
   "data": [],
   "ports": [8027, 8028],
   "rows": [

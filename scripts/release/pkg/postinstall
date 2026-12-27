@@ -85,6 +85,8 @@ write_account_receipts() {
 # again (each `dscl . -create` sets one value). One that is not the account BoldOS recorded is not changed at all:
 # no Password, home, shell or group is written, its receipt stays, and the install goes on (`boldos verify` has the
 # red line). Then a read-back: the name holds the uid, and no other user does.
+# macOS 27 refuses a write of the home and of the UniqueID that an account has already, also with the same value, unless the
+# caller may administer the computer (eDSPermissionError; seen on the M6, 2026-12-27). So these two are written only when they differ.
 MADE=""
 create_user() {
   if user_exists "$1"; then
@@ -103,10 +105,10 @@ create_user() {
   dscl . -create "/Users/$1" UserShell /usr/bin/false &&
     dscl . -create "/Users/$1" RealName "$2" &&
     dscl . -create "/Users/$1" PrimaryGroupID "$NOGROUP" &&
-    dscl . -create "/Users/$1" NFSHomeDirectory "$3" &&
+    { [ "$(home_of "$1")" = "$3" ] || dscl . -create "/Users/$1" NFSHomeDirectory "$3"; } &&
     dscl . -create "/Users/$1" IsHidden 1 &&
     dscl . -create "/Users/$1" Password '*' &&
-    dscl . -create "/Users/$1" UniqueID "$uid" || return 1
+    { [ "$(uid_of "$1")" = "$uid" ] || dscl . -create "/Users/$1" UniqueID "$uid"; } || return 1
   [ "$(uid_of "$1")" = "$uid" ] && [ "$(holders Users UniqueID "$uid")" = 1 ] ||
     { echo "$1 does not read back with uid $uid alone" >&2; return 1; }
 }

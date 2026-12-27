@@ -9,6 +9,9 @@
 # component, productbuild the product with Distribution, Welcome and Conclusion panes. Nothing is installed.
 #
 # Environment:
+#   BOLD_ARCH=x86_64    the package for Intel Macs, BoldOS-<version>-intel*.pkg: its own floor, its own feed
+#                       (BOLD_FEED_URL must end in feed-intel.json), refused by an Apple silicon Mac (docs/parts/intel.md)
+#   BOLD_LAB_MIN_MACOS=12  LAB ONLY: another macOS floor, to try old macOS in a VM. Such a pkg is never signed.
 #   BOLD_VERSION        override the version (default: the boldos-cli crate version)
 #   BOLD_SKIP_S6=1      do not build or ship the s6 binaries (a pkg without them cannot run a workload)
 #   BOLD_BUILD_PREOWNED=1  build preowned from its pinned source into libexec/preowned (default: off; see build-preowned)
@@ -40,6 +43,28 @@ PKGDIR="$ROOT/scripts/release/pkg"
 DIST="$ROOT/dist"
 WORK="$DIST/work"
 . "$PKGDIR/names.sh"   # NAMESPACE and the other names (crates/bold-proto/src/paths.rs is the Rust side)
+# The kind of Mac: KIND goes into the package's name, MAC_KIND into its texts. The defaults are the Apple silicon release.
+ARCH="${BOLD_ARCH:-arm64}"
+case "$ARCH" in
+  arm64) KIND=""; MAC_KIND="Apple silicon"; TARGET=""; FLOOR="$MIN_MACOS_MAJOR" ;;
+  x86_64) KIND="-intel"; MAC_KIND="an Intel processor"; TARGET=x86_64-apple-darwin; FLOOR="$MIN_MACOS_MAJOR_INTEL" ;;
+  *) echo "build-pkg: BOLD_ARCH is arm64 or x86_64, not '$ARCH'" >&2; exit 64 ;;
+esac
+if [ -n "${BOLD_LAB_MIN_MACOS:-}" ]; then
+  case "$BOLD_LAB_MIN_MACOS" in *[!0-9]*) echo "build-pkg: BOLD_LAB_MIN_MACOS is a macOS major version" >&2; exit 64 ;; esac
+  if [ -n "${BOLD_SIGN_APP:-}${BOLD_SIGN_P12:-}${BOLD_SIGN_INSTALLER:-}${BOLD_INSTALLER_P12:-}" ]; then
+    echo "build-pkg: BOLD_LAB_MIN_MACOS is for the lab: such a pkg is never signed" >&2; exit 64
+  fi
+  FLOOR="$BOLD_LAB_MIN_MACOS"; KIND="$KIND-lab$FLOOR"
+fi
+# A feed serves one kind of Mac. A copy of BoldOS reads the feed its own package names, so this is the first lock.
+case "$ARCH/${BOLD_FEED_URL:-}" in
+  */) ;;
+  x86_64/*/feed-intel.json|arm64/*) case "$ARCH/${BOLD_FEED_URL:-}" in
+    arm64/*-intel.json) echo "build-pkg: $BOLD_FEED_URL is the feed of Intel Macs" >&2; exit 64 ;; esac ;;
+  *) echo "build-pkg: the Intel package needs a feed named feed-intel.json, not $BOLD_FEED_URL" >&2; exit 64 ;;
+esac
+MIN_MACOS_MAJOR="$FLOOR"; PKG_ARCH="$ARCH"
 VERSION="${BOLD_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' crates/boldos-cli/Cargo.toml | head -n 1)}"
 [ -n "$VERSION" ] || { echo "build-pkg: no version" >&2; exit 1; }
 # One package identifier PER VERSION. With one shared identifier the Installer treats a newer pkg as an upgrade
@@ -53,14 +78,20 @@ PKG_ID="$NAMESPACE.release.$VERSION"
 # over fails the build (crates/bold-helperd/tests/paths.rs checks that each template uses only these).
 fill() {
   _out=$(sed -e "s#@NAMESPACE@#$NAMESPACE#g" -e "s#@VERSION@#$VERSION#g" -e "s#@PKG_ID@#$PKG_ID#g" \
-    -e "s#@MIN_MACOS@#$MIN_MACOS_MAJOR#g" -e "s#@MIN_FREE_GIB@#$MIN_FREE_GIB#g" -e "s#@PORT@#$PORT#g" "$1") || return 1
+    -e "s#@MIN_MACOS@#$MIN_MACOS_MAJOR#g" -e "s#@MIN_FREE_GIB@#$MIN_FREE_GIB#g" \
+    -e "s#@PKG_ARCH@#$PKG_ARCH#g" -e "s#@MAC_KIND@#$MAC_KIND#g" -e "s#@PORT@#$PORT#g" "$1") || return 1
   if printf '%s\n' "$_out" | grep -q '@[A-Z_]*@'; then echo "build-pkg: $1 has a placeholder build-pkg does not fill" >&2; return 1; fi
   printf '%s\n' "$_out"
 }
 
-echo "build-pkg: version $VERSION"
+echo "build-pkg: version $VERSION, for $MAC_KIND, macOS $MIN_MACOS_MAJOR or later"
 rm -rf "$WORK"
 mkdir -p "$WORK" "$DIST"
+# The names.sh this package ships: the repo's, with this package's kind and floor.
+sed -e "s/^PKG_ARCH=.*/PKG_ARCH=$PKG_ARCH/" -e "s/^MIN_MACOS_MAJOR=.*/MIN_MACOS_MAJOR=$MIN_MACOS_MAJOR/" "$PKGDIR/names.sh" > "$WORK/names.sh"
+# Only another floor than the repo's sets it: the Apple silicon release builds as before.
+if ! cmp -s "$WORK/names.sh" "$PKGDIR/names.sh"; then export MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS_MAJOR.0"; fi
+SWIFT_ARCH=""; [ -z "$TARGET" ] || SWIFT_ARCH="--arch $ARCH"
 
 # The dashboard page script is compiled at release time; bold-web embeds the committed output. Fail on drift.
 # Set BOLD_REQUIRE_NODE=1 on a release machine so a missing node cannot skip the check.
@@ -73,29 +104,32 @@ echo "build-pkg: cargo build --release (jobs=$CARGO_BUILD_JOBS)"
 # The same commit gives the same bytes in every folder, so an update restarts only what changed. The remap: a panic
 # message names its source file, and without it that is this checkout's full path. -S (here and for Swift below): the
 # linker keeps no paths of the object files; their length went into each program's build ID (LC_UUID).
-BOLD_BUILD_VERSION="$VERSION" cargo build --release --config "build.rustflags=['--remap-path-prefix=$ROOT=/boldos','-Clink-arg=-Wl,-S']" --offline --locked -p boldos -p boldos-cli -p bold-helperd -p bold-web -p bold-canary -p boldos-app -p bold-launch -p bold-lifeboat -p bold-cpu
+BOLD_BUILD_VERSION="$VERSION" cargo build --release --config "build.rustflags=['--remap-path-prefix=$ROOT=/boldos','-Clink-arg=-Wl,-S']" ${TARGET:+--target "$TARGET"} --offline --locked -p boldos -p boldos-cli -p bold-helperd -p bold-web -p bold-canary -p boldos-app -p bold-launch -p bold-lifeboat -p bold-cpu
 # Cargo's output folder: CARGO_TARGET_DIR when set (relative to the repo, as cargo reads it here), else target.
-TGT="${CARGO_TARGET_DIR:-target}/release"
+TGT="${CARGO_TARGET_DIR:-target}/${TARGET:+$TARGET/}release"
 
 # bold-mdexclude (vendor/mdexclude, VENDOR.md): bold-helperd runs it as root for spotlight.exclude and include. It
 # calls the private CoreServices functions System Settings uses for Spotlight's exclusion list. Swift, from the
 # toolchain on this Mac; the package has no dependency, so the build needs no network.
 echo "build-pkg: swift build bold-mdexclude"
-SWIFT_OUT="${CARGO_TARGET_DIR:-target}/swift/mdexclude"
-swift build -c release --package-path vendor/mdexclude --scratch-path "$SWIFT_OUT" -Xlinker -S > "$WORK/mdexclude.log" 2>&1 \
+SWIFT_OUT="${CARGO_TARGET_DIR:-target}/swift$KIND/mdexclude"
+# shellcheck disable=SC2086 # empty or two words, here and in the two builds below
+swift build -c release $SWIFT_ARCH --package-path vendor/mdexclude --scratch-path "$SWIFT_OUT" -Xlinker -S > "$WORK/mdexclude.log" 2>&1 \
   || { cat "$WORK/mdexclude.log" >&2; echo "build-pkg: swift build of vendor/mdexclude failed" >&2; exit 1; }
 
 # bold-power (tools/bold-power, docs/parts/energy.md): BoldOS's own reader of the watts this Mac draws. No root.
 echo "build-pkg: swift build bold-power"
-POWER_OUT="${CARGO_TARGET_DIR:-target}/swift/bold-power"
-swift build -c release --package-path tools/bold-power --scratch-path "$POWER_OUT" -Xlinker -S > "$WORK/bold-power.log" 2>&1 \
+POWER_OUT="${CARGO_TARGET_DIR:-target}/swift$KIND/bold-power"
+# shellcheck disable=SC2086
+swift build -c release $SWIFT_ARCH --package-path tools/bold-power --scratch-path "$POWER_OUT" -Xlinker -S > "$WORK/bold-power.log" 2>&1 \
   || { cat "$WORK/bold-power.log" >&2; echo "build-pkg: swift build of tools/bold-power failed" >&2; exit 1; }
 
 # bold-prompt (tools/bold-prompt, docs/parts/tcc.md "The screen"): the prompts on the screen, and the press of one
 # named button. It runs as the owner, as a launchd job of its own; it holds its own Accessibility grant.
 echo "build-pkg: swift build bold-prompt"
-PROMPT_OUT="${CARGO_TARGET_DIR:-target}/swift/bold-prompt"
-swift build -c release --package-path tools/bold-prompt --scratch-path "$PROMPT_OUT" -Xlinker -S > "$WORK/bold-prompt.log" 2>&1 \
+PROMPT_OUT="${CARGO_TARGET_DIR:-target}/swift$KIND/bold-prompt"
+# shellcheck disable=SC2086
+swift build -c release $SWIFT_ARCH --package-path tools/bold-prompt --scratch-path "$PROMPT_OUT" -Xlinker -S > "$WORK/bold-prompt.log" 2>&1 \
   || { cat "$WORK/bold-prompt.log" >&2; echo "build-pkg: swift build of tools/bold-prompt failed" >&2; exit 1; }
 
 REL="$WORK/root/Library/BoldOS/releases/$VERSION"
@@ -119,7 +153,7 @@ cp "$PROMPT_OUT/release/bold-prompt" "$REL/bin/bold-prompt"
 for n in $RELEASE_BINS; do cp "$TGT/$n" "$REL/bin/"; done
 # A crash report has addresses and the build ID (LC_UUID), no names: keep each program from before strip beside the pkg,
 # on this Mac, never in it. strip keeps the LC_UUID (docs/parts/update.md "How a release is built and signed").
-SYMS="$DIST/BoldOS-$VERSION-unstripped"
+SYMS="$DIST/BoldOS-$VERSION$KIND-unstripped"
 rm -rf "$SYMS"; mkdir -p "$SYMS"
 cp "$REL"/bin/* "$TGT/boldos-app" "$TGT/bold-launch" "$SYMS/"
 strip -x "$REL"/bin/* 2>/dev/null || true
@@ -203,7 +237,7 @@ else
 fi
 
 # The uninstall script ships in the release (helperd calls it as root; `boldos uninstall` reaches it).
-cp "$PKGDIR/uninstall" "$PKGDIR/lib.sh" "$PKGDIR/names.sh" "$PKGDIR/plists.sh" "$REL/libexec/"
+cp "$PKGDIR/uninstall" "$PKGDIR/lib.sh" "$WORK/names.sh" "$PKGDIR/plists.sh" "$REL/libexec/"
 chmod 0755 "$REL/libexec/uninstall"
 
 # s6 (vendor/s6/build.sh: offline, patched, static).
@@ -211,7 +245,7 @@ if [ "${BOLD_SKIP_S6:-0}" = 1 ]; then
   echo "build-pkg: BOLD_SKIP_S6=1: the pkg has NO s6 binaries" >&2
 else
   echo "build-pkg: building s6"
-  vendor/s6/build.sh "$WORK/s6" > "$WORK/s6.log"
+  S6_ARCH="$ARCH" S6_MIN_MACOS="$MIN_MACOS_MAJOR" vendor/s6/build.sh "$WORK/s6" > "$WORK/s6.log"
   mkdir -p "$REL/libexec/s6"
   cp -R "$WORK/s6/bin" "$REL/libexec/s6/bin"
   cp -R "$WORK/s6/bin" "$SYMS/s6"
@@ -276,12 +310,15 @@ for n in $LAUNCHED; do
   chmod 0755 "$WORK/root/Library/BoldOS/bin/$n"
 done
 # The payload is whole now: every program in it must start and run on the oldest macOS the Installer takes.
-sh "$ROOT/scripts/release/check-min-macos.sh" "$MIN_MACOS_MAJOR" "$WORK/root"
+CHECK_ARCH="$ARCH" sh "$ROOT/scripts/release/check-min-macos.sh" "$MIN_MACOS_MAJOR" "$WORK/root"
+# No program of the other kind may be in it.
+file "$REL"/bin/* "$REL"/libexec/launch/* "$REL/BoldOS.app/Contents/MacOS/BoldOS" | grep 'Mach-O' > "$WORK/kinds"
+if grep -v "executable $ARCH\$" "$WORK/kinds"; then echo "build-pkg: a program is not $ARCH (above)" >&2; exit 1; fi
 
 # Pkg scripts: the three scripts, the shared lib, and the VERSION the postinstall stages.
 S="$WORK/scripts"
 mkdir -p "$S"
-cp "$PKGDIR/preinstall" "$PKGDIR/postinstall" "$PKGDIR/uninstall" "$PKGDIR/lib.sh" "$PKGDIR/names.sh" "$PKGDIR/plists.sh" "$S/"
+cp "$PKGDIR/preinstall" "$PKGDIR/postinstall" "$PKGDIR/uninstall" "$PKGDIR/lib.sh" "$WORK/names.sh" "$PKGDIR/plists.sh" "$S/"
 chmod 0755 "$S"/*
 printf '%s\n' "$VERSION" > "$S/VERSION"
 
@@ -295,7 +332,7 @@ for f in welcome.html conclusion.html; do fill "$PKGDIR/$f" > "$WORK/resources/$
 fill "$PKGDIR/distribution.xml.in" > "$WORK/distribution.xml"
 # Every file of the pkg is there now: none may name a folder of this Mac.
 sh "$ROOT/scripts/release/check-no-home-path.sh" "$WORK/root" "$S" "$WORK/resources"
-OUT="$DIST/BoldOS-$VERSION-unsigned.pkg"
+OUT="$DIST/BoldOS-$VERSION$KIND-unsigned.pkg"
 rm -f "$OUT"
 productbuild --distribution "$WORK/distribution.xml" --resources "$WORK/resources" --package-path "$WORK" "$OUT" >/dev/null
 
@@ -313,8 +350,8 @@ sign_pkg() {
   else
     set --
   fi
-  SIGNED="$DIST/BoldOS-$VERSION.pkg"
-  [ $# -gt 0 ] || SIGNED="$DIST/BoldOS-$VERSION-signed.pkg"
+  SIGNED="$DIST/BoldOS-$VERSION$KIND.pkg"
+  [ $# -gt 0 ] || SIGNED="$DIST/BoldOS-$VERSION$KIND-signed.pkg"
   rm -f "$SIGNED"
   # shellcheck disable=SC2086
   productsign --sign "$BOLD_SIGN_INSTALLER" $KCARG --timestamp "$OUT" "$SIGNED" >/dev/null

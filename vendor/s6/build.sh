@@ -12,10 +12,12 @@ trap 'rm -rf "$WORK"' EXIT
 # The oldest macOS the pkg takes (scripts/release/pkg/names.sh). Without it the programs need the macOS of the Mac that
 # built them: every release built on macOS 27 had an s6 that dies on macOS 26 (pipe2; the app-move VM, 2026-12-22).
 # -Werror: configure must not find a function that the oldest macOS lacks (the linker alone takes it, as a weak symbol).
-MIN_MACOS_MAJOR="$(sed -n 's/^MIN_MACOS_MAJOR=\([0-9][0-9]*\)$/\1/p' "$HERE/../../scripts/release/pkg/names.sh")"
+# S6_MIN_MACOS and S6_ARCH: build-pkg's, for a package with another floor or for Intel (docs/parts/intel.md).
+MIN_MACOS_MAJOR="${S6_MIN_MACOS:-$(sed -n 's/^MIN_MACOS_MAJOR=\([0-9][0-9]*\)$/\1/p' "$HERE/../../scripts/release/pkg/names.sh")}"
 [ -n "$MIN_MACOS_MAJOR" ] || { echo "s6 build: no MIN_MACOS_MAJOR in names.sh" >&2; exit 1; }
 export MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS_MAJOR.0"
 export CFLAGS="-Werror=unguarded-availability -Werror=unguarded-availability-new"
+if [ "${S6_ARCH:-arm64}" != arm64 ]; then export CC="cc -arch $S6_ARCH"; fi
 # The programs carry the path of their install folder. It is the one of an installed release, never $OUT: with $OUT, 14
 # programs differed between two build folders, so every update restarted every service, and they named the builder's home.
 PREFIX=/Library/BoldOS/current/libexec/s6

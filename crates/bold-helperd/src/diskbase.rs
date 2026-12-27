@@ -38,6 +38,14 @@ pub struct Fence {
     marks: Vec<Mark>,
 }
 
+/// The firmlinked form Spotlight stores: `/System/Volumes/Data/Users/<name>/...` is `/Users/<name>/...`.
+pub fn firmlink_form(path: &Path) -> PathBuf {
+    match path.strip_prefix("/System/Volumes/Data") {
+        Ok(rest) if rest.starts_with("Users") => Path::new("/").join(rest),
+        _ => path.to_path_buf(),
+    }
+}
+
 /// The mount root of external volumes: never walked, whatever the preferences say.
 pub const VOLUMES: &str = "/Volumes";
 
@@ -51,12 +59,15 @@ impl Fence {
                 Some(r) => home.join(r),
                 None => PathBuf::from(e),
             };
-            if let Ok(real) = fs::canonicalize(&p) {
-                if real != p {
-                    never.push(real);
+            let real = fs::canonicalize(&p).ok();
+            for x in real.into_iter().chain([p]) {
+                // `realpath` keeps the data volume's own name of a home folder.
+                for x in [firmlink_form(&x), x] {
+                    if !never.contains(&x) {
+                        never.push(x);
+                    }
                 }
             }
-            never.push(p);
         }
         Fence {
             home_dev: fs::symlink_metadata(home).ok().map(|m| m.dev()),

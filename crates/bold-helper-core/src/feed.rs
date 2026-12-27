@@ -165,6 +165,13 @@ fn url_ok(u: &str) -> bool {
         && u.bytes().all(|c| c.is_ascii_graphic())
 }
 
+/// Is the package at `url` for this kind of Mac, by its name? A release for Intel Macs is `BoldOS-<v>-intel.pkg`
+/// (docs/parts/intel.md). An Apple silicon Mac refuses an Intel package, and an Intel
+/// Mac takes nothing else. preinstall refuses the wrong one too: this check comes before the download.
+fn for_this_mac(url: &str) -> bool {
+    url.ends_with("-intel.pkg") == cfg!(target_arch = "x86_64")
+}
+
 fn keys_ok(v: &Value, rec: &Rec, what: &str) -> Result<(), String> {
     v.as_obj()
         .ok_or_else(|| format!("{what} is not an object"))?;
@@ -273,6 +280,11 @@ fn release(v: &Value, i: usize) -> Result<Release, String> {
         .ok_or_else(|| format!("{what}: version is not MAJOR.MINOR.PATCH"))?;
     let url = v.str_of("url").filter(|u| url_ok(u));
     let url = url.ok_or_else(|| format!("{what}: url must be one https:// URL"))?;
+    if !for_this_mac(&url) {
+        return Err(format!(
+            "{what}: the package is for another kind of Mac (Intel or Apple silicon)"
+        ));
+    }
     let (sha256, size) = blob_fields(v, &what)?;
     Ok(Release {
         version,
@@ -703,13 +715,20 @@ pub fn waiting_component(
 mod tests {
     use super::*;
 
+    /// How the name of this kind of Mac's package ends.
+    const PKG_END: &str = if cfg!(target_arch = "x86_64") {
+        "-intel.pkg"
+    } else {
+        ".pkg"
+    };
+
     const HEX: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
     fn feed(versions: &[&str]) -> String {
         let rel: Vec<String> = versions
             .iter()
             .map(|v| {
-                format!(r#"{{"version":"{v}","url":"https://example.com/BoldOS-{v}.pkg","sha256":"{HEX}","size":10}}"#)
+                format!(r#"{{"version":"{v}","url":"https://example.com/BoldOS-{v}{PKG_END}","sha256":"{HEX}","size":10}}"#)
             })
             .collect();
         format!(
@@ -746,6 +765,15 @@ mod tests {
             feed(&["0.2"]),
             feed(&["0.2.0"]).replace("https://", "http://"),
             feed(&["0.2.0"]).replace(HEX, "ABC"),
+            // The package of the other kind of Mac.
+            feed(&["0.2.0"]).replace(
+                PKG_END,
+                if PKG_END == ".pkg" {
+                    "-intel.pkg"
+                } else {
+                    ".pkg"
+                },
+            ),
             feed(&["0.2.0"]).replace("\"size\":10", "\"size\":0"),
             feed(&["0.2.0"]).replace("\"channel\"", "\"extra\":1,\"channel\""),
             feed(&["0.2.0"]).replace("boldos.feed/1", "boldos.feed/2"),
@@ -1188,7 +1216,8 @@ mod tests {
             "/../../docs/schemas/feed.example.json"
         );
         let text = std::fs::read_to_string(path).unwrap();
-        let f = parse(&text).unwrap();
+        // The example is the Apple silicon feed; an Intel build reads its own names.
+        let f = parse(&text.replace(".pkg", PKG_END)).unwrap();
         assert_eq!(f.channel, "stable");
         assert!(!f.releases.is_empty());
     }

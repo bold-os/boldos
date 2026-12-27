@@ -749,6 +749,14 @@ fn data_line(cfg: &Config, app: &str, dir: &str) -> VerifyLine {
 
 // ── the session row ────────────────────────────────────────────────────────────────────────────
 
+/// Does the installed app have an owner-session LaunchAgent: the catalogue's session agent, or a package's session row
+/// (from its receipt)?
+pub(crate) fn has_agent(cfg: &Config, app: &bold_proto::catalog::App) -> bool {
+    app.session_agent.is_some()
+        || (app.package.is_some()
+            && appfiles::receipt(cfg, &app.id).is_some_and(|r| row_of(&r).is_some()))
+}
+
 /// The session row's receipt entry: `{"id","label","plist","stop_grace_s"}`, or None.
 pub fn row_of(receipt: &Value) -> Option<(String, Value)> {
     let r = receipt.field("session_row")?;

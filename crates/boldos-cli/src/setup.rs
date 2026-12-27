@@ -186,7 +186,8 @@ fn skill_as_owner() -> Result<String, String> {
         .flatten()
         .ok_or_else(|| format!("there is no user {uid}"))?;
     let cmd = skill_command(uid, user.gid.as_raw(), &user.dir);
-    let o = exec::run(cmd, Duration::from_secs(30), exec::Opts::default());
+    // It runs `claude` and `codex` a few times, each with its own limit.
+    let o = exec::run(cmd, Duration::from_secs(180), exec::Opts::default());
     if o.success() {
         Ok(o.stdout)
     } else {

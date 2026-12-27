@@ -6,11 +6,13 @@
 //! `BOLD_TEST_FAKE_HELPER=<dir>`. `setup --answers <file>` is the one interactive command (`prompt.rs`).
 
 mod admit;
+mod agent_mcp;
 mod agent_note;
 mod approve;
 mod battery;
 mod browser;
 mod child;
+mod cover;
 mod cpu;
 mod device;
 mod dirs;
@@ -27,6 +29,7 @@ mod mcp;
 mod net;
 mod package;
 mod plugin;
+mod ports;
 mod prompt;
 mod reader;
 mod secret;
@@ -113,7 +116,7 @@ usage:
                 macOS allows the delete, the accounts and the group go, with or without the flag (docs/parts/pkg.md)
   boldos skill [apps|door-b]
   boldos skill install [--json]   copy the skill to ~/.claude/skills/boldos and ~/.agents/skills/boldos, and tell Claude Code
-                and Codex in ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md that this Mac runs BoldOS (as you, never root)
+                and Codex in ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md that this Mac runs BoldOS, and add boldos mcp to both (as you, never root)
   boldos skill remove [--json]   undo skill install: only the text that BoldOS wrote goes
   boldos mcp [--max-risk read|write|destructive]   the verbs as MCP tools on stdio (JSON-RPC, one message per line)
   boldos secret [name] | boldos secret check|add|rotate|remove|grant|revoke ...   the vault (docs/parts/secrets.md); add, rotate and check ask
@@ -121,6 +124,7 @@ usage:
   boldos secret run [--only a,b] [--env-file F] [--as SUBJECT] [--no-mask] -- CMD...   bold://<name> values for one command, masked
   boldos secret scan [--staged]   find keys in .env and shell rc files (or staged files); offers to move them
   boldos secret redact   stdin to stdout with vault values and known key patterns replaced
+  boldos ports [PORT] [--json]   who listens on which TCP port, and an app's port that another program holds
   boldos room [--json]   may a heavy job start now? exit 0 yes (OK, LOW-DISK), 5 not now (WAIT, STOP, UNKNOWN)
   boldos slot run [--mem GB] [--timeout 6h] -- CMD...   run CMD in a heavy-job slot; exits with CMD's code
   boldos slot [--json]   who holds the slots (pid, command name, since)
@@ -167,6 +171,9 @@ usage:
                 up NAME | down NAME --force   the owner's commands; enroll and forget are refused for an agent (exit 4)
   boldos device enroll UDID --name N --personal --home BUNDLE [--apps B1,B2,...] | lend NAME | reclaim NAME   the owner's
                 own iPhone, lent to agents until it is taken back or leaves; refused for an agent (exit 4)
+  boldos cover [--json] | boldos cover up|lock   Cover, the app that hides this Mac's screen while agents work: its state and whether the
+                screen can be used; cover or lock now. Nothing here uncovers (docs/parts/cover.md)
+  boldos cover watch --notify CMD...   run CMD with a title and a text when Cover locked this Mac and nobody asked for it
   boldos --help
 
 exit codes: {}
@@ -253,6 +260,14 @@ fn run(args: &[String], helper: &dyn Helper, out: &mut dyn Write, err: &mut dyn 
         // the commands below.
         ["device", w, ..] if device::WORDS.contains(&w) && !own_help => {
             return device::cmd(&args[1..], out, err)
+        }
+        // Cover's orders and the watcher (docs/parts/cover.md). `cover` alone is the verb.
+        // What comes after `--notify` is another command, also its `-h`.
+        ["cover", "watch", "--notify", w, ..] if !is_help(&w) => {
+            return cover::cmd(&args[1..], out, err)
+        }
+        ["cover", w, ..] if cover::WORDS.contains(&w) && !own_help => {
+            return cover::cmd(&args[1..], out, err)
         }
         // The sampler (docs/parts/energy.md).
         ["energy", "run", ..] if !help_asked => return energy::run(&args[2..], out, err),
@@ -445,6 +460,13 @@ fn cmd_mcp(rest: &[String], helper: &dyn Helper, err: &mut dyn Write) -> i32 {
         },
         _ => return usage(err, "usage: boldos mcp [--max-risk read|write|destructive]"),
     };
+    // Only the installed program: a build in a source tree must not write its text over the installed one.
+    let installed = std::env::current_exe().and_then(std::fs::canonicalize);
+    let installed = installed.is_ok_and(|p| p.starts_with(bold_proto::paths::INSTALL_PREFIX));
+    let person = skill::refusal(nix::unistd::getuid().as_raw(), false).is_none();
+    if let Some(home) = std::env::var_os("HOME").filter(|_| installed && person) {
+        skill::refresh(std::path::Path::new(&home), &SKILL_FILES);
+    }
     let stdin = std::io::stdin();
     let mut input = stdin.lock();
     let mut out = std::io::stdout().lock();
@@ -576,7 +598,7 @@ fn build_args(v: &Verb, rest: &[String]) -> Result<Value, String> {
                     matches!(
                         a.kind,
                         ArgKind::Id(_) | ArgKind::Enum(_) | ArgKind::Json { .. }
-                    )
+                    ) || (v.name, a.name) == ("ports", "port")
                 })
                 .find(|a| args.get(a.name).is_none());
             let Some(a) = next else {
@@ -587,6 +609,7 @@ fn build_args(v: &Verb, rest: &[String]) -> Result<Value, String> {
             };
             let val = match a.kind {
                 ArgKind::Json { max } => json_file(tok, max)?,
+                ArgKind::Int { .. } => num(tok.parse().ok(), a.name, tok)?,
                 _ => s(tok),
             };
             args.set(a.name, val);
@@ -732,6 +755,7 @@ fn cmd_verb(
             if let Ok(r) = &mut resp {
                 signin::show_code(r);
                 keep::add_lines(&req, r);
+                ports::add_projects(&req, r);
             }
             return finish(v, resp, json_mode, out, err);
         }

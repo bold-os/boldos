@@ -326,7 +326,7 @@ pub fn read_mac(data_volume: &Path) -> Readings {
             let vm_free = bold_sys::free_bytes(swap::VM_VOLUME)
                 .or_else(|| bold_sys::free_bytes(c"/"))
                 .unwrap_or(u64::MAX);
-            let files = swap::Files::read(bold_sys::sysctl_int_c);
+            let files = swap::Files::read(bold_sys::sysctl_int_c, total);
             Swap {
                 used: total.saturating_sub(avail),
                 headroom: swap::headroom(avail, &files, vm_free),

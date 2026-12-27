@@ -377,7 +377,10 @@ so a broken edit does not take the tree down. If it fails at a `reload`, the rep
 
 A full disk does not stop the supervisor (`Daemon::install_rows`). At start it first gives its main ballast file back,
 as at the critical band. A registry copy or a service directory that it cannot write is a log line, and it tries again
-at each tick. A row that only the new document has waits for the copy. A `reload` spends a piece of `keep.ballast` for
+at each tick. A row that only the new document has waits for the copy. So does a row that would start in another way than
+the old copy says (command, environment, folder, user, `disclaim`, kind, or a new or removed `ready`), unless it runs
+already. A row that comes `after` one that waits is not started before it. `status --json` names in `daemon.notInstalled`
+each thing that is not written or started, with its reason: the copy itself, and each row. A `reload` spends a piece of `keep.ballast` for
 the copy (`docs/parts/guard.md`). If the copy still cannot be written, the reload is refused and nothing changes.
 
 ```json

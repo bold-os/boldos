@@ -144,7 +144,8 @@ would kill the new process too.
 **How the supervisor knows.** The row's `finish` step reads the end of the lifeboat's log and the lifeboat's kill
 record (both in the lifeboat's folder; formats in `docs/parts/lifeboat.md`). A log line matches the exit when its pid
 and its process start time are the row's main process, and the line is recent. A reused pid has another start time
-and does not match. A kill record also matches a child of the row, by process group.
+and does not match. The kill record matches the same way: the record is there before the signal, the log line only after
+it. A kill record also matches a child of the row, by process group.
 
 **Which kills hold** (`backoff::lifeboat_exit`, `backoff::record_exit`, `backoff::holds_for`):
 
@@ -155,7 +156,10 @@ and does not match. A kill record also matches a child of the row, by process gr
 - With no log, no start time or no match, the other rules decide.
 
 **The hold.** The row gets a `down` marker and reads `held` in `status`. No failure is counted. The hold applies to a
-row of any priority. One exception: a row of `tier` `core` is not held for a kill record alone. The supervisor starts the row again when both are true (`backoff::hold_clears`):
+row of any priority. One exception: a row of `tier` `core` is held only when the log or the record names its exact process,
+by pid and start time. A kill of its child, a record with no start time, a `runaway` that only the record still names
+half a second later, and an end by another signal (a crash) count for it. The supervisor starts the row
+again when both are true (`backoff::hold_clears`):
 
 1. The lifeboat's kill record is calm: level `normal`, not acting. A missing, stale or dry-run record is calm.
 2. The supervisor's own memory level is normal, with its hysteresis. Only a lifeboat hold has this second gate.

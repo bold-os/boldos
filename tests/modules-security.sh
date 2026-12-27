@@ -32,6 +32,7 @@ mk defaults 'case "$*" in
   *com.apple.SoftwareUpdate*) cat '"$fake"'/su_"$3" 2>/dev/null || exit 1 ;;
   *) exit 1 ;;
 esac'
+mk nvram 'cat '"$fake"'/oclp 2>/dev/null || exit 1'
 mk stat 'cat '"$fake"'/console 2>/dev/null || echo root'
 mk dscl 'echo "NFSHomeDirectory: /Users/owner"'
 PATH="$bin:$PATH"; export PATH
@@ -200,6 +201,15 @@ o=$(run); got ssh_password_auth unknown && got ssh_root_login unknown && has "$(
 reset; printf 'x\n' > "$rfs/etc/sudoers"; chmod 000 "$rfs/etc/sudoers"
 if [ "$(id -u)" != 0 ] && [ ! -r "$rfs/etc/sudoers" ]; then has "$(line "$(run)" sudo_nopasswd)" '"got":"unknown"'; expect "sudo: an unreadable sudoers file reads unknown" $?; fi
 chmod 600 "$rfs/etc/sudoers"
+# A Mac on OpenCore Legacy Patcher. The answer is nvram's own form: the name, a tab, the value. No line on any other Mac.
+reset; o=$(run); ! has "$o" macos_patches && ! has "$o" patched_mac_updates; expect "no patcher: no line about patches" $?
+printf '4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:OCLP-Version\t2.4.1\n' > "$fake/oclp"; echo 1 > "$fake/su_AutomaticallyInstallMacOSUpdates"
+o=$(run); l=$(line "$o" macos_patches); has "$l" '"got":"missing"' && has "$l" '"severity":"low"' && has "$l" 'a macOS update removed them'; expect "patches gone after a macOS update: said in plain words" $?
+l=$(line "$o" patched_mac_updates); has "$l" '"got":"on"' && has "$l" '"severity":"low"' && has "$l" 'can then stop starting'; expect "patched Mac: macOS's own automatic updates are named" $?
+rm "$fake/su_AutomaticallyInstallMacOSUpdates"; has "$(line "$(run)" patched_mac_updates)" '"got":"on"'; expect "patched Mac: a switch nobody set is named too" $?
+mkdir -p "$rfs/System/Library/CoreServices"; : > "$rfs/System/Library/CoreServices/OpenCore-Legacy-Patcher.plist"; echo 0 > "$fake/su_AutomaticallyInstallMacOSUpdates"
+o=$(run); l=$(line "$o" macos_patches); has "$l" '"got":"in place"' && has "$l" '2.4.1' && ! has "$l" severity && has "$(line "$o" patched_mac_updates)" '"got":"off"'; expect "patched Mac, patches in place, updates off: info" $?
+rm -rf "$rfs/System" "$fake/oclp"
 # Firewall block-all: info, and the detail says what it also refuses (a plain fact, no "warn:").
 reset; echo "Firewall is blocking all non-essential incoming connections. (State = 2)" > "$fake/fw"
 l=$(line "$(run)" firewall); has "$l" '"got":"block-all"' && ! has "$l" 'warn:' && ! has "$l" severity && has "$l" 'also refuses Remote Login'; expect "firewall block-all is info, in plain words" $?

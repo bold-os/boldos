@@ -90,6 +90,24 @@ boot_out() {
   [ $? = 113 ]
 }
 
+# agent_boot_out <domain/label> <plist>: the same for an app's session agent, which can take long to end (the Mes VM: 120 s).
+# launchctl gives up at 30 s while launchd still waits out the job's ExitTimeOut (at most 300 s), so wait that long and
+# 30 s more until launchd says that the job (113) or the login session (112, 125) is gone, as helperd does (appagent.rs).
+agent_boot_out() {
+  launchctl bootout "$1"
+  _g=$(sed -n 's:.*<key>ExitTimeOut</key><integer>\([0-9][0-9]*\)</integer>.*:\1:p' "$2" 2>/dev/null | head -n 1)
+  [ "${_g:-20}" -le 300 ] || _g=300
+  _g=$((${_g:-20} + 30))
+  [ -n "$DR" ] && _g=${BOLD_TEST_AGENT_WAIT:-$_g}
+  launchctl print "$1" > /dev/null 2>&1 && echo "waiting until ${1##*/} has ended ($_g s at most)"
+  while :; do
+    launchctl print "$1" > /dev/null 2>&1
+    case $? in 112|113|125) return 0 ;; esac
+    [ "$_g" -gt 0 ] || return 1
+    sleep 1; _g=$((_g - 1))
+  done
+}
+
 # root_tree_stop: take the root supervisor's rows down BEFORE its boot-out. A boot-out alone does not: bold-sup exits
 # 143 on SIGTERM and leaves its rows running (boldos/src/daemon.rs), and the battery controller would turn charging off
 # again after this script put it on. `bold-sup shutdown` stops every row (SIGTERM, then the stop grace; the controller
@@ -309,14 +327,18 @@ ours() {  # <name>: 0 and the uid in $uid when the live account is BoldOS's
   return 1
 }
 # sweep_uid <uid>: a pool user's files in the temp dirs go (as root, find -x: never a link's target, never another
-# volume); the kept data it owns goes to root in step 7. With a fake root it is logged, not run.
+# volume); the kept data it owns goes to root in step 7. With a fake root it is logged, not run. The exit code of
+# find says nothing: 1 when macOS lets not even root list a folder of another user (com.apple.*), 0 when a file could not
+# be removed. So a second look decides: is a file of the uid still listed. A folder does not count: macOS keeps a cache of
+# its own in each user's temp dir, com.apple.LaunchServices.dv, and lets not even root remove it.
 sweep_uid() {
   # BOLD_TEST_SWEEP_FAIL=<uid>: with a fake root, that uid's sweep fails (a file find could not remove)
   if [ -n "$DR" ]; then printf 'sweep uid %s\n' "$1" >> "$DR/.meta.log"; [ "${BOLD_TEST_SWEEP_FAIL:-}" != "$1" ]; return; fi
   _sr=0
   for _sd in /private/tmp /private/var/tmp /private/var/folders; do
     [ -d "$_sd" ] && [ ! -L "$_sd" ] || continue
-    find -x "$_sd" -user "$1" -delete 2>/dev/null || _sr=1
+    find -x "$_sd" -user "$1" -delete 2>/dev/null
+    [ -z "$(find -x "$_sd" -user "$1" ! -type d -print 2>/dev/null | head -n 1)" ] || _sr=1
   done
   return "$_sr"
 }
@@ -473,21 +495,24 @@ done
 # code, so /Library/BoldOS/components goes; app data (a kept dir receipt) follows the data rule below.
 # gui_uids is in lib.sh.
 uids=$(gui_uids)
+agent_out() {  # <label>
+  case "$1" in "$NAMESPACE".app.*|"$OLD_NAMESPACE".app.*) ;; *) echo "refusing an app label outside BoldOS: $1" >&2; exit 1 ;; esac
+  p="/Library/LaunchAgents/$1.plist"
+  safe_path "$p" || { echo "refusing a path outside BoldOS: $p" >&2; exit 1; }
+  for u in $uids; do
+    [ "$u" = 0 ] && continue
+    if maybe_loaded "gui/$u/$1"; then
+      act "boot out $1 for uid $u" agent_boot_out "gui/$u/$1" "$DR$p"
+    fi
+  done
+  if [ -e "$DR$p" ]; then act "remove $p" rm -f "$DR$p"; fi
+}
 for f in "$R"/app-*.json; do
   [ -f "$f" ] || continue
   label=$(rget "$f" session_agent)
-  if [ -n "$label" ]; then
-    case "$label" in "$NAMESPACE".app.*|"$OLD_NAMESPACE".app.*) ;; *) echo "refusing an app label outside BoldOS: $label" >&2; exit 1 ;; esac
-    p="/Library/LaunchAgents/$label.plist"
-    safe_path "$p" || { echo "refusing a path outside BoldOS: $p" >&2; exit 1; }
-    for u in $uids; do
-      [ "$u" = 0 ] && continue
-      if maybe_loaded "gui/$u/$label"; then
-        act "boot out $label for uid $u" boot_out "gui/$u/$label"
-      fi
-    done
-    [ -e "$DR$p" ] && act "remove $p" rm -f "$DR$p"
-  fi
+  # a package's session row (Mes) has the same label, and its receipt does not name it
+  if [ -z "$label" ]; then label=${f##*/app-}; label="$NAMESPACE.app.${label%.json}"; fi
+  agent_out "$label"
   drop_receipt "$f"
 done
 if [ -d "$DR$RLIB/components" ]; then
@@ -528,7 +553,8 @@ if owner_ok "$owner"; then
     ev warn "uninstall: boldos skill remove did not run" '{"step":"uninstall","state":"skill_left"}'
     echo "boldos-pkg: the BoldOS text for AI agents may still be in the home of $owner. To delete it by hand:" >&2
     echo "  the folders .claude/skills/boldos and .agents/skills/boldos, and in .claude/CLAUDE.md and .codex/AGENTS.md" >&2
-    echo "  the lines from <!-- boldos:begin --> to <!-- boldos:end -->" >&2
+    echo "  the lines from <!-- boldos:begin --> to <!-- boldos:end -->. And run: claude mcp remove --scope user boldos" >&2
+    echo "  and codex mcp remove boldos" >&2
   fi
 fi
 
@@ -835,7 +861,7 @@ if [ "$dry" = 0 ] && [ -n "$unread$unswept" ]; then
   for a in $unswept; do
     echo "left: user ${a#user-} (its files in the temp dirs could not all be removed: not deleted; its receipt stays)"
   done
-  echo "Run sudo boldos uninstall again to retry them."
+  echo "To retry them: install BoldOS again, then run sudo boldos uninstall."
 fi
 [ "$dry" = 0 ] && [ -z "$left" ] && [ -n "$odd$unread$unswept" ] && exit 3
 # accounts macOS refused to delete: say what is left and what a person can do, and exit 3 (needs a human)

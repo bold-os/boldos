@@ -76,7 +76,7 @@ feed". It was not run on a real Mac.
 | List and install apps | `boldos app`, `boldos app install <id>` |
 | See and set what this Mac is for | `boldos needs`, `boldos prefs` |
 | Check for a new release and read what it changes, then take it | `boldos update`, `boldos update apply` |
-| Tell Claude Code and Codex about BoldOS, or undo it | `boldos skill install`, `boldos skill remove` |
+| Tell Claude Code and Codex about BoldOS and give them its MCP tools, or undo it | `boldos skill install`, `boldos skill remove` |
 | Approve what waits for you | `boldos approval`, `sudo boldos approval ok <id>` |
 | Let an agent approve for you | `sudo boldos approval delegate add <name>`, `sudo boldos approval delegate remove <name>` |
 | Keep a command of yours running, also after a restart | `boldos keep add <name> -- <command>`, `boldos keep` |
@@ -242,7 +242,9 @@ Detail and the contract for plugin authors: `docs/parts/plugins.md`.
 - Virtual machines that are clones share space. Judge them as a group: one alone can free almost nothing.
 - `boldos disk clean <class> --dry-run` shows what would go. Without `--dry-run` it deletes.
   Things that can be made again are free to clean. Things that cannot are asked first.
-- `boldos spotlight exclude <place>` keeps Spotlight out of a place. `boldos spotlight include <place>` undoes it.
+- `boldos spotlight exclude <place>` keeps Spotlight out of a place, or out of a folder in your home (`~/code/build`). It refuses
+  macOS's own folders (`~/Documents`), a whole cloud drive, and what you set as never touched.
+  `boldos spotlight include <place>` undoes it.
 - `boldos disk tm exclude <place>` keeps Time Machine out of a place that can be made again. It is asked first,
   unless you set `boldos prefs set backup.exclude-regenerable free`. `boldos disk tm include <place>` undoes it.
 
@@ -255,7 +257,9 @@ Detail: `docs/parts/disk.md`.
 - `boldos sim run -- <command>` gives an iOS test its own simulator and deletes it after.
 - `boldos browser run -- <command>` gives a web test a headless browser with an empty profile and deletes it after.
 
-Detail: `docs/parts/room.md`, `docs/parts/sim.md`, `docs/parts/browser.md`.
+- `boldos ports` shows which program holds which port. `boldos ports 3000` shows one port.
+
+Detail: `docs/parts/room.md`, `docs/parts/sim.md`, `docs/parts/browser.md`, `docs/parts/ports.md`.
 
 ## When the Mac is under pressure
 

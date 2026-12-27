@@ -499,9 +499,11 @@ fn a_root_pass_puts_the_process_list_and_the_zone_map_in_the_row() {
         Some("jobd"),
         "the ledger's name wins over the snapshot's"
     );
+    // 16 KiB pages on Apple silicon, 4 KiB on Intel.
+    let mb = |pages: usize| Some(((pages * bold_sys::page_size().unwrap()) >> 20) as f64);
     assert_eq!(
         (e[1].as_f64(), e[2].as_f64(), e[3].as_f64()),
-        (Some(64.0), Some(8.0), Some(0.0)),
+        (mb(4_096), mb(512), Some(0.0)),
         "MB: 4096 pages of 16 KiB = 64 MB"
     );
     assert_eq!(mem.str_of("mode").as_deref(), Some("root"));

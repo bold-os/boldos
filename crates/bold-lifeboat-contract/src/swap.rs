@@ -13,23 +13,30 @@ pub const VM_VOLUME: &CStr = c"/System/Volumes/VM";
 /// The kernel's swap-file limits (`vm.compressor.swapper.*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Files {
-    /// Swap files now (`swapfile_cnt`; 0 when unreadable).
+    /// Swap files now (`swapfile_cnt`; when unreadable, as many as the swap in place needs).
     pub count: i64,
-    /// The most swap files (`swapfile_limit`; no limit when unreadable).
+    /// The most swap files (`swapfile_limit`; `OLD_LIMIT` when unreadable).
     pub limit: i64,
     /// The size of one swap file, bytes (`swapfile_size_max`; 1 GB when unreadable).
     pub size_max: u64,
 }
 
+/// The most swap files of a kernel that does not say (macOS 12: `VM_MAX_SWAP_FILE_NUM`, a constant in the kernel).
+pub const OLD_LIMIT: i64 = 100;
+
 impl Files {
-    /// Read through `int`, a sysctl reader (`bold_sys::sysctl_int_c`).
-    pub fn read(int: impl Fn(&CStr) -> Option<i64>) -> Files {
+    /// Read through `int`, a sysctl reader (`bold_sys::sysctl_int_c`). `total` is the size of all swap now, bytes: a
+    /// kernel without these names (macOS 12) still gets a limit, so swap never counts as "can always grow".
+    pub fn read(int: impl Fn(&CStr) -> Option<i64>, total: u64) -> Files {
+        let size_max = int(c"vm.compressor.swapper.swapfile_size_max")
+            .and_then(|v| u64::try_from(v).ok())
+            .filter(|v| *v > 0)
+            .unwrap_or(1 << 30);
         Files {
-            count: int(c"vm.compressor.swapper.swapfile_cnt").unwrap_or(0),
-            limit: int(c"vm.compressor.swapper.swapfile_limit").unwrap_or(i64::MAX),
-            size_max: int(c"vm.compressor.swapper.swapfile_size_max")
-                .and_then(|v| u64::try_from(v).ok())
-                .unwrap_or(1 << 30),
+            count: int(c"vm.compressor.swapper.swapfile_cnt")
+                .unwrap_or_else(|| i64::try_from(total.div_ceil(size_max)).unwrap_or(i64::MAX)),
+            limit: int(c"vm.compressor.swapper.swapfile_limit").unwrap_or(OLD_LIMIT),
+            size_max,
         }
     }
 }
@@ -71,8 +78,17 @@ mod tests {
     }
 
     #[test]
-    fn unreadable_limits_take_the_defaults() {
-        let f = Files::read(|_| None);
-        assert_eq!((f.count, f.limit, f.size_max), (0, i64::MAX, GB));
+    fn unreadable_limits_still_end_swap() {
+        let f = Files::read(|_| None, 5 * GB / 2);
+        assert_eq!((f.count, f.limit, f.size_max), (3, OLD_LIMIT, GB));
+        assert!(headroom(0, &f, 50 * GB), "3 of 100 files: swap can grow");
+        let full = Files::read(|_| None, 100 * GB);
+        assert!(!headroom(0, &full, 50 * GB), "all files in use: it cannot");
+        let said = Files::read(|_| Some(7), 100 * GB);
+        assert_eq!(
+            (said.count, said.limit),
+            (7, 7),
+            "the kernel's own numbers win"
+        );
     }
 }

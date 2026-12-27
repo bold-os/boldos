@@ -93,14 +93,6 @@ pub fn agent_line(cfg: &Config, app: &App, sa: &SessionAgent) -> VerifyLine {
     }
 }
 
-/// Does the installed app have an owner-session LaunchAgent: the catalogue's session agent, or a package's session row
-/// (from its receipt)?
-pub(crate) fn has_agent(cfg: &Config, app: &App) -> bool {
-    app.session_agent.is_some()
-        || (app.package.is_some()
-            && receipt(cfg, &app.id).is_some_and(|r| pkgsession::row_of(&r).is_some()))
-}
-
 /// The request lines of an installed package app, from its receipt: one per host setting it asked for (the owner
 /// applies it with `boldos setup`; v1 does not read the setting back, so the line is `asked`, never red) and one info
 /// line per privacy grant a person must give in System Settings.
@@ -316,9 +308,20 @@ pub(crate) fn lines_for(
         Some("stopped") => "stopped",
         _ => "running",
     };
-    for row in installed_rows(cfg, app) {
-        out.push(row_line(app, &row, want, children));
+    let rows = installed_rows(cfg, app);
+    let mut lines: Vec<VerifyLine> = rows
+        .iter()
+        .map(|row| row_line(app, row, want, children))
+        .collect();
+    // A row that does not come up can have lost its port: say who holds it.
+    if want == "running" && lines.iter().any(VerifyLine::failed) {
+        if let Some(why) = crate::ports::blocked(cfg, app, children) {
+            for l in lines.iter_mut().filter(|l| l.failed()) {
+                l.detail = format!("{why}; {}", l.detail);
+            }
+        }
     }
+    out.extend(lines);
     out.extend(crate::sandbox::lines(cfg, cat, app, children));
     if let Some(sa) = &app.session_agent {
         out.push(agent_line(cfg, app, sa));

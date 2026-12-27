@@ -219,7 +219,12 @@ impl Rig {
         std::fs::write(
             self.root.join("feed.releases"),
             format!(
-                r#"[{{"version":"{v}","url":"https://example.com/BoldOS-{v}.pkg","sha256":"{sha}","size":{}}}]"#,
+                r#"[{{"version":"{v}","url":"https://example.com/BoldOS-{v}{}","sha256":"{sha}","size":{}}}]"#,
+                if cfg!(target_arch = "x86_64") {
+                    "-intel.pkg"
+                } else {
+                    ".pkg"
+                },
                 pkg.len()
             ),
         )

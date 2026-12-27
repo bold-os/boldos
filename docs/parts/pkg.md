@@ -257,7 +257,8 @@ The order:
 3. **Boot out the jobs**, the lifeboat first, then the supervisor, the dashboard and helperd.
 4. **Stop the role users' processes** by uid, never by name: SIGTERM, up to 10 s, then SIGKILL. A boot-out does not
    stop a process that left its job. The app user pool's users (`_boldapp<n>`, each with a receipt) are stopped too,
-   and their files in the temp dirs are deleted (`find -x <dir> -user <uid> -delete` as root). Only an account that
+   and their files in the temp dirs are deleted (`find -x <dir> -user <uid> -delete` as root; a second
+   `find` then decides whether a file is left, and an empty or locked folder does not count). Only an account that
    is the one BoldOS recorded is stopped, swept or deleted (`lib.sh account_uid`): its uid in a BoldOS block (a pool
    user: 900-999), the receipt's uid and GeneratedUID when it recorded them, and no other user on that uid. Any other
    account under one of these names is left as it is, with its receipt, and the run ends with exit 3 and a `left:`
@@ -269,7 +270,8 @@ The order:
 5. **Delete the pool users, then the role users.** Only this step deletes a pool user: helperd cannot. A refusal stops
    the run here (next section).
 6. **Remove the Spotlight exclusions that BoldOS made** (next section), while `bold-mdexclude` is still installed.
-7. **Remove each app's session agent** and the components, the owner's kept commands (`boldos keep`), and what
+7. **Remove each app's session agent** (also a package's session row: the VM of Mes; the script waits until it has
+   ended, its `ExitTimeOut` and 30 s at most) and the components, the owner's kept commands (`boldos keep`), and what
    `boldos skill install` wrote in the owner's home. Root does not edit a file there, because the owner controls each
    folder on the way. The script runs `boldos skill remove` as the install owner, through the supervisor's checked drop
    (`bold-sup drop-exec`), before the payload goes. When that fails, the uninstall goes on and says what to delete by

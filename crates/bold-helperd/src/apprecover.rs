@@ -265,6 +265,7 @@ pub fn journal_lines(cfg: &Config) -> Vec<VerifyLine> {
 /// first (at most `SUP_WAIT`): the rollback reloads it and starts the old rows. When it does not answer, nothing is
 /// undone and the journals stay for `retry`.
 pub fn recover(ctx: &Ctx) {
+    crate::appjournal::drop_leftovers(&ctx.cfg);
     replay(ctx, true);
 }
 

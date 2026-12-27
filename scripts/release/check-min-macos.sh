@@ -9,6 +9,9 @@
 # The linker is the judge of 2: one trial link of all names against that SDK, which is in the Command Line Tools or an
 # Xcode. With no such SDK this fails: a check that did not run is not a pass. An SDK of <major>.5 also has what came in
 # <major>.1 to .5, so the lowest <major>.x SDK here is used. Not seen: a function looked up by name (dlsym).
+# CHECK_ARCH=x86_64: the programs are Intel ones. Apple's tools of today carry no SDK of macOS 12 to 14, so for a floor
+# below 15 the oldest SDK here is the judge, and the answer says so: what only an older macOS lacks shows there alone
+# (docs/parts/intel.md, the macOS 12 VM).
 # Exit: 0 all fit, 1 a program does not fit, 64 usage, 69 no SDK or no program.
 set -u
 me=check-min-macos
@@ -48,6 +51,10 @@ sdk=$(ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX"$major"*.sdk \
   while IFS= read -r d; do
     v=$(plutil -extract Version raw "$d/SDKSettings.plist" 2>/dev/null) && [ "${v%%.*}" = "$major" ] && printf '%s %s\n' "$v" "$d"
   done | sort -V | head -1 | cut -d' ' -f2-)
+if [ -z "$sdk" ] && [ "$major" -lt 15 ]; then
+  sdk=$(ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX1[0-9].*.sdk /Library/Developer/CommandLineTools/SDKs/MacOSX2[0-9].*.sdk 2>/dev/null | sort -V | head -1)
+  [ -z "$sdk" ] || echo "$me: no macOS $major SDK: judged by $(basename "$sdk"), so only macOS $major itself shows what it lacks" >&2
+fi
 [ -n "$sdk" ] || { echo "$me: no macOS $major SDK on this Mac: the symbols cannot be checked (install the Command Line Tools)" >&2; exit 69; }
 sort -u "$W/libs" | while IFS= read -r l; do
   case $l in
@@ -60,7 +67,7 @@ done
 if [ -s "$W/nolib" ]; then sed "s/^/$me: not a library of macOS $major: /" "$W/nolib" >&2; bad=1; fi
 cut -d' ' -f1 "$W/symbols" | sort -u | sed 's/.*/"-Wl,-u,&"/' >> "$W/args"
 printf 'int bold_check_min_macos;\n' > "$W/e.c"
-if ! xcrun clang -arch arm64 -isysroot "$sdk" "-mmacosx-version-min=$major.0" -dynamiclib -o "$W/e.dylib" "$W/e.c" "@$W/args" > "$W/ld" 2>&1; then
+if ! xcrun clang -arch "${CHECK_ARCH:-arm64}" -isysroot "$sdk" "-mmacosx-version-min=$major.0" -dynamiclib -o "$W/e.dylib" "$W/e.c" "@$W/args" > "$W/ld" 2>&1; then
   sed -n 's/^  "\([^"]*\)", referenced from:.*/\1/p' "$W/ld" | sort -u > "$W/missing"
   [ -s "$W/missing" ] || { echo "$me: the trial link failed:" >&2; head -20 "$W/ld" >&2; exit 69; }
   while IFS= read -r s; do

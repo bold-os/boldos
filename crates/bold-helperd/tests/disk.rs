@@ -309,6 +309,151 @@ fn a_spotlight_exclusion_round_trips() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Any folder in the owner's home, by its path (card of 2026-12-26: `~/boldos-worker` was most of what Spotlight indexed on
+/// one Mac, and no disk report has it as a place).
+#[test]
+fn a_named_folder_is_excluded_and_included_and_an_unsafe_one_is_refused() {
+    let (ctx, root) = spot_rig("spot-folder");
+    let h = home(&root);
+    for d in [
+        "my worker/build",
+        "git/app",
+        "Library/Caches",
+        "Library/Mobile Documents/com~apple~CloudDocs/build",
+        "Library/CloudStorage/Drive-a/build",
+    ] {
+        std::fs::create_dir_all(h.join(d)).unwrap();
+    }
+    std::fs::write(h.join("file"), "x").unwrap();
+    std::os::unix::fs::symlink(h.join("my worker"), h.join("link")).unwrap();
+    std::fs::create_dir_all(root.join("outside")).unwrap();
+    let text = h.join("my worker").to_string_lossy().into_owned();
+    let list = || bold_helperd::spotlight::read_list(&ctx).unwrap();
+    let ask = |verb: &str, p: &str| call(&ctx, verb, obj(vec![("place", s(p))]));
+    let receipts = || {
+        std::fs::read_dir(root.join("state/receipts")).map_or(0, |d| {
+            d.flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with("spotlight-"))
+                .count()
+        })
+    };
+
+    // A dry run names the path and changes nothing.
+    let dry = obj(vec![("place", s("~/my worker")), ("dry_run", b(true))]);
+    let r = call(&ctx, "spotlight.exclude", dry);
+    assert_eq!(r.exit, ExitCode::Ok, "{:?}", r.envelope.error);
+    let d = r.envelope.data.unwrap();
+    assert_eq!(d.str_of("path").as_deref(), Some(text.as_str()));
+    assert!(list().is_empty() && receipts() == 0);
+
+    // `~/x/` and the full path are the same folder.
+    let r = ask("spotlight.exclude", "~/my worker/");
+    assert_eq!(r.exit, ExitCode::Ok, "{:?}", r.envelope.error);
+    assert_eq!(list(), std::slice::from_ref(&text));
+    assert_eq!(receipts(), 1);
+    let r = ask("spotlight.exclude", &text);
+    assert!(r.exit == ExitCode::Ok && !r.envelope.changed);
+    let note = r.envelope.data.unwrap().str_of("note").unwrap();
+    assert_eq!(note, "excluded already, by BoldOS");
+    // The folder may be gone when it is included.
+    std::fs::remove_dir_all(h.join("my worker")).unwrap();
+    let r = ask("spotlight.include", &text);
+    assert_eq!(r.exit, ExitCode::Ok, "{:?}", r.envelope.error);
+    assert!(list().is_empty() && receipts() == 0);
+    std::fs::create_dir_all(h.join("my worker/build")).unwrap();
+
+    // Excluded by its place id, included by its path.
+    assert_eq!(
+        ask("spotlight.exclude", "library-caches").exit,
+        ExitCode::Ok
+    );
+    let r = ask("spotlight.include", "~/Library/Caches");
+    assert_eq!(r.exit, ExitCode::Ok, "{:?}", r.envelope.error);
+    assert!(list().is_empty() && receipts() == 0);
+
+    // And the other way round.
+    assert_eq!(
+        ask("spotlight.exclude", "~/Library/Caches").exit,
+        ExitCode::Ok
+    );
+    let r = ask("spotlight.include", "library-caches");
+    assert_eq!(r.exit, ExitCode::Ok, "{:?}", r.envelope.error);
+    assert!(list().is_empty() && receipts() == 0);
+    // Taken out by hand and excluded again under its other name: still one receipt, so none outlives the include.
+    ask("spotlight.exclude", "library-caches");
+    std::fs::write(root.join("spot.list"), "").unwrap();
+    let r = ask("spotlight.exclude", "~/Library/Caches");
+    assert!(r.envelope.changed && receipts() == 1);
+    ask("spotlight.include", "library-caches");
+    assert!(list().is_empty() && receipts() == 0);
+
+    // An app's own exclusion is not a folder of the owner's.
+    let app = root.join("outside").to_string_lossy().into_owned();
+    bold_helperd::spotlight::exclude_path(&ctx, "app-demo-data", Path::new(&app), "t").unwrap();
+    assert_eq!(ask("spotlight.include", &app).exit, ExitCode::Usage);
+    let r = ask("spotlight.include", "app-demo-data");
+    assert_eq!(r.exit, ExitCode::Usage, "nor by the name of its receipt");
+    assert_eq!(list().len(), 1);
+    // A place that is not found says so, and how to name a folder that is gone.
+    let r = ask("spotlight.include", "library-gone");
+    assert_eq!(r.exit, ExitCode::Usage);
+    assert!(r.envelope.error.unwrap().contains("name the folder"));
+    bold_helperd::spotlight::include_path(&ctx, "app-demo-data").unwrap();
+    assert!(list().is_empty() && receipts() == 0);
+
+    // The owner's own exclusion stays.
+    std::fs::write(root.join("spot.list"), format!("{text}\n")).unwrap();
+    assert_eq!(ask("spotlight.exclude", &text).exit, ExitCode::Ok);
+    assert_eq!(ask("spotlight.include", &text).exit, ExitCode::Usage);
+    assert_eq!(list().len(), 1);
+    std::fs::write(root.join("spot.list"), "").unwrap();
+
+    // Refused, with nothing changed. `~/git/app` is never touched, so `~/git` around it is not excluded either.
+    let p = bold_helperd::prefs::spec("disk.never-touch").unwrap();
+    bold_helperd::prefs::set(&ctx.cfg.state, &p, "~/git/app", "t").unwrap();
+    let _ = std::fs::remove_file(root.join("spot.argv"));
+    let outside = root.join("outside").to_string_lossy().into_owned();
+    let home_itself = h.to_string_lossy().into_owned();
+    for (bad, why) in [
+        ("~/link", "is really"),
+        ("~/link/build", "is really"),
+        ("~/file", "not a folder"),
+        ("~/gone", "No such file"),
+        ("~/git/app", "never touched"),
+        ("~/git", "never touched"),
+        ("~/Library", "standard folder"),
+        ("~//Library", "standard folder"),
+        ("~/Library/Mobile Documents", "standard folder"),
+        (
+            "~/Library/Mobile Documents/com~apple~CloudDocs",
+            "standard folder",
+        ),
+        ("~/Library/CloudStorage", "standard folder"),
+        ("~/Library/CloudStorage/Drive-a", "standard folder"),
+        (outside.as_str(), "not inside"),
+        (home_itself.as_str(), "not inside"),
+        ("~/my worker/../git", "not a valid id"),
+    ] {
+        let r = ask("spotlight.exclude", bad);
+        assert_eq!(r.exit, ExitCode::Usage, "{bad}: {:?}", r.envelope.error);
+        let e = r.envelope.error.unwrap();
+        assert!(e.contains(why), "{bad}: {e}");
+    }
+    assert!(list().is_empty() && receipts() == 0);
+    let argv = std::fs::read_to_string(root.join("spot.argv")).unwrap();
+    assert!(!argv.contains("add"), "{argv}");
+    // Negative controls: a folder beside them, or inside a cloud drive, is taken.
+    for good in [
+        "~/my worker",
+        "~/Library/Mobile Documents/com~apple~CloudDocs/build",
+        "~/Library/CloudStorage/Drive-a/build",
+    ] {
+        let r = ask("spotlight.exclude", good);
+        assert_eq!(r.exit, ExitCode::Ok, "{good}: {:?}", r.envelope.error);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// No `bold-mdexclude` (none configured, or the file is gone): a calm refusal, and no receipt.
 #[test]
 fn spotlight_without_the_program_refuses_calmly() {

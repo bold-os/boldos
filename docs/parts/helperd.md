@@ -379,8 +379,7 @@ the tiers for each of them. The texts below are guidance only.
   version. `boldos skill` prints it; `boldos skill apps` and `boldos skill door-b` print its
   references. `boldos skill install` copies it to `~/.claude/skills/boldos/` and `~/.agents/skills/boldos/`. It
   runs as the person and refuses root and `sudo`. It writes only its own files and never follows a symlink.
-  The package never runs it; setup runs it when the owner says yes. An update of BoldOS does not refresh the copy: run
-  it again.
+  The package never runs it; setup runs it when the owner says yes.
 - **The block for every session.** `skill install` also puts a block of less than 1 KB in `~/.claude/CLAUDE.md` and
   `~/.codex/AGENTS.md`, the files that Claude Code and Codex read at the start of each session. It says that this Mac
   runs BoldOS, gives the rules that prevent damage, and names `boldos skill`. BoldOS owns only the text from
@@ -388,10 +387,24 @@ the tiers for each of them. The texts below are guidance only.
   - A tool whose folder (`~/.claude`, `~/.codex`) is not there gets nothing, and BoldOS does not make the folder.
   - A file that is a symlink is not changed. The command prints the block, and the person pastes it.
   - Marker lines that are not one pair stop the install before it writes anything.
+- **The MCP server.** `skill install` also adds `boldos mcp --max-risk read` to the MCP servers of Claude Code (user
+  scope) and Codex, so each new session has the read tools. The server's instructions say when to use which tool; the
+  host puts them in the context of each session. They stay under 2 KB, because Claude Code cuts them there.
+  - It runs the tool's own command (`claude mcp add`, `codex mcp add`) and reads the entry back. It never writes the
+    tool's file, because a running Claude Code writes that file all the time.
+  - An entry named `boldos` that runs another program stays. So do other arguments that the owner gave, for example
+    `--max-risk write`.
+  - A failure is told, and the rest of the install goes on.
+- **An update of BoldOS reaches the agents by itself.** The MCP entry names only the program, so a new session has the
+  tools, descriptions and instructions of the installed release. When `boldos mcp` starts, it also brings the skill files
+  and the block up to its release, as the person. It changes only text that BoldOS wrote, and brings back nothing that
+  the owner deleted. A session that is open keeps the tools it started with.
+- **More than one Claude Code account.** Each folder `~/.claude-*` with a `.claude.json` in it gets the same three things
+  as `~/.claude`.
 - **`boldos skill remove`** undoes the install. It deletes a skill file only when its text is the text that BoldOS
   wrote (`.installed` beside the skill has the hashes), and the block. What stays is named with the reason. A file
   that is empty without the block stays too.
-- **Limits.** A tool with another folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) does not get the block. Codex reads
+- **Limits.** A tool whose folder has another place or name (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) gets nothing. Codex reads
   `~/.codex/AGENTS.override.md` in place of `AGENTS.md` when that file has text. A copy that a release without
   `.installed` made is removed only when its text is this release's.
 - **`AGENTS.md` in the state directory.** The package copies `share/AGENTS.md` to the state directory. It holds the rules in short form.

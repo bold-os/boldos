@@ -226,6 +226,10 @@
   "pool_tested": {
    "type": "boolean",
    "description": "The app was tested with its rows running as its own pool user: only then does `boldos app isolate` move it. Absent: false."
+  },
+  "apple_silicon": {
+   "type": "boolean",
+   "description": "The app runs only on a Mac with Apple silicon: on an Intel Mac it is listed and refused. Absent: false."
   }
  },
  "required": [

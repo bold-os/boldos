@@ -54,7 +54,11 @@ case "$st" in
     emit_info filevault unlock_auth "password" "pre-boot SSH accepts a password login only: key-only SSH settings do not apply before the unlock"
     name=$(scutil --get LocalHostName 2>/dev/null || true)
     emit_info filevault stable_name "${name:+$name.local}" "use a name, not an address: the address can change at boot"
-    emit_info filevault unlock_hardware "$(uname -m) macOS $(sw_vers -productVersion 2>/dev/null)" "SSH at the pre-boot unlock works on Apple silicon with macOS 26 or later (not verified by BoldOS)"
+    if [ "$(uname -m)" = x86_64 ]; then
+      emit_info filevault unlock_hardware "not on this Mac" "SSH at the pre-boot unlock needs Apple silicon. After a restart somebody must type the password at this Mac"
+    else
+      emit_info filevault unlock_hardware "$(uname -m) macOS $(sw_vers -productVersion 2>/dev/null)" "SSH at the pre-boot unlock works on Apple silicon with macOS 26 or later (not verified by BoldOS)"
+    fi
     emit_info filevault unlock_tested "ask" "test one SSH unlock from a device on the same local network before you rely on it"
     ;;
   *) emit_info filevault remote_unlock "not needed" "FileVault is not on, so a reboot needs no unlock" ;;

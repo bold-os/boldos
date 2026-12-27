@@ -294,7 +294,8 @@ The switch writes one synced journal line before each side effect, in `<state>/u
   The full verify must have no new red line. It retries for `update_health` (120 s). Health judges the module lines
   as `boldos verify` does: before setup, a module that was never applied is not red (`docs/parts/modules.md`).
   A module line that was already red before the switch does not count (see "Red before the switch").
-- **soak.** 600 s (`update_soak`). Then **health-2** runs the same checks without the new-pid rule.
+- **soak.** 600 s (`update_soak`), and 120 s for `boldos update rollback` with no switch open: that release ran on this
+  Mac before (one in `bad-versions` gets the 600 s). The release it goes back to runs the soak, so this counts from a rollback to 0.4.5 on. Then **health-2** runs the same checks without the new-pid rule.
 - **committed.** helperd claims the dead-man, writes `committed` and `end`, removes the dead-man and prunes old
   releases.
 

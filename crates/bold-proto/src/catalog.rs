@@ -32,6 +32,7 @@ pub(crate) static APP: Rec = Rec {
         opt("package", Ty::Object(&PACKAGE_REF), "A package app: its pinned pkg ships boldos.json (schema package), checked against this grant. rows and session_agent are then absent.").nullable(),
         opt("sandbox", Ty::Object(&SANDBOX), "The row sandbox (docs/parts/sandbox.md): what the catalogue opens in the profile of each native row. Absent: a profile with only the app's own ports."),
         opt("pool_tested", Ty::Bool, "The app was tested with its rows running as its own pool user: only then does `boldos app isolate` move it. Absent: false."),
+        opt("apple_silicon", Ty::Bool, "The app runs only on a Mac with Apple silicon: on an Intel Mac it is listed and refused. Absent: false."),
     ],
 };
 pub const LAN_KEYS: [&str; 2] = ["env", "health_args"];
@@ -172,6 +173,8 @@ pub struct App {
     pub sandbox: crate::sandbox::Policy,
     /// Tested with its rows running as its own pool user (`app.isolate` refuses any other app). Absent: false.
     pub pool_tested: bool,
+    /// Runs only on Apple silicon (`app.install` refuses it on an Intel Mac). Absent: false.
+    pub apple_silicon: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -726,6 +729,13 @@ pub fn parse_app(v: &Value) -> Result<App, Vec<String>> {
             false
         }),
     };
+    let apple_silicon = match v.get("apple_silicon") {
+        None => false,
+        Some(x) => x.as_bool().unwrap_or_else(|| {
+            p.push(format!("{at}: apple_silicon must be true or false"));
+            false
+        }),
+    };
     // A VM launcher row needs the VM slots of a package grant: a catalogue app's own rows never start a VM.
     let vm_slots = package.as_ref().map_or(0, |pk| pk.grant.vm_slots);
     if !sandbox.vm_launcher.is_empty() && vm_slots < 1 {
@@ -762,6 +772,7 @@ pub fn parse_app(v: &Value) -> Result<App, Vec<String>> {
         package,
         sandbox,
         pool_tested,
+        apple_silicon,
     })
 }
 
@@ -1051,6 +1062,9 @@ impl App {
         }
         if self.pool_tested {
             o.set("pool_tested", json::b(true));
+        }
+        if self.apple_silicon {
+            o.set("apple_silicon", json::b(true));
         }
         o
     }

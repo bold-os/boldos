@@ -42,6 +42,7 @@ case "$op" in
          [ "${2:-}" = RecordName ] && { echo "RecordName: $n"; exit 0; }
          # a GeneratedUID made from the name: it stays when the id changes, as macOS keeps it
          [ "${2:-}" = GeneratedUID ] && { printf '%s' "$kind/$n" | cksum | awk '{printf "GeneratedUID: ABCDEF00-0000-0000-0000-%012d\n", $1}'; exit 0; }
+         [ "${2:-}" = NFSHomeDirectory ] && { awk -v n="$n" '$1==n{print "NFSHomeDirectory: " $2}' "$FAKE/homes" 2>/dev/null; exit 0; }
          [ "$v" = - ] && { echo "No such key: ${2:-UniqueID}" >&2; exit 181; }
          [ "$kind" = Users ] && echo "UniqueID: $v" || echo "PrimaryGroupID: $v" ;;
   -create) kind=$(basename "$(dirname "$1")"); n=$(basename "$1"); f=$(tab "$kind")
@@ -52,6 +53,12 @@ case "$op" in
          else
            # DSCL_CREATE_FAIL="<Users|Groups> <key>": dscl refuses to set that attribute of that kind
            [ "${DSCL_CREATE_FAIL:-}" = "$kind $2" ] && { echo "refused $kind $n $2" >> "$FAKE/dscl.log"; exit 40; }
+           # DSCL_KEEP=1: macOS 27 over ssh refuses a new write of a home or a UniqueID that the user has, also the same value
+           if [ "$kind" = Users ]; then case "$2" in
+             UniqueID) [ -n "${DSCL_KEEP:-}" ] && awk -v n="$n" '$1==n && $2!="-"{x=1}END{exit !x}' "$f" && { echo "DS Error: -14120 (eDSPermissionError)" >&2; exit 40; } ;;
+             NFSHomeDirectory) [ -n "${DSCL_KEEP:-}" ] && grep -q "^$n " "$FAKE/homes" 2>/dev/null && { echo "DS Error: -14120 (eDSPermissionError)" >&2; exit 40; }
+               { grep -v "^$n " "$FAKE/homes" 2>/dev/null; echo "$n $3"; } > "$FAKE/homes.t"; mv "$FAKE/homes.t" "$FAKE/homes" ;;
+           esac; fi
            echo "set $kind $n $2 $3" >> "$FAKE/dscl.log"
            case "$2" in UniqueID|PrimaryGroupID) [ "$2" = PrimaryGroupID ] && [ "$kind" = Users ] && exit 0
              awk -v n="$n" -v v="$3" '$1==n{$2=v}1' "$f" > "$f.t" && mv "$f.t" "$f" ;; esac
@@ -63,6 +70,7 @@ case "$op" in
          [ -n "${DSCL_DELETE_FAIL:-}" ] && { echo "<main> delete status: eDSPermissionError DS Error: -14120 (eDSPermissionError)" >&2; exit 40; }
          # DSCL_DELETE_FAIL_USER=<name>: only that account is refused (a partial delete)
          [ "${DSCL_DELETE_FAIL_USER:-}" = "$n" ] && { echo "<main> delete status: eDSPermissionError" >&2; exit 40; }
+         [ "$kind" = Users ] && [ -f "$FAKE/homes" ] && { grep -v "^$n " "$FAKE/homes" > "$FAKE/homes.t"; mv "$FAKE/homes.t" "$FAKE/homes"; }
          awk -v n="$n" '$1!=n' "$f" > "$f.t"; mv "$f.t" "$f" ;;
 esac
 EOF
@@ -74,10 +82,15 @@ case "$1" in
   # like the real one: 113 = no such service; $FAKE/print-fails names labels whose print fails another way
   print) grep -qx "${2#system/}" "$FAKE/print-fails" 2>/dev/null && exit 5
          if grep -qx "${2#system/}" "$FAKE/print-fails-once" 2>/dev/null; then rm -f "$FAKE/print-fails-once"; exit 5; fi
+         if grep -qx "$2" "$FAKE/print-ends" 2>/dev/null; then
+           [ -e "$FAKE/print-ends2" ] && { rm -f "$FAKE/print-ends2"; exit 0; }
+           grep -vx "$2" "$FAKE/loaded" > "$FAKE/loaded.t"; mv "$FAKE/loaded.t" "$FAKE/loaded"; rm -f "$FAKE/print-ends"; exit 0; fi
          grep -qx "${2#system/}" "$FAKE/loaded" && exit 0; exit 113 ;;
   bootstrap) echo "bootstrap $(basename "$3" .plist)" >> "$FAKE/launchctl.log"; basename "$3" .plist >> "$FAKE/loaded" ;;
   bootout) echo "bootout ${2#system/}" >> "$FAKE/launchctl.log"
            grep -qx "${2#system/}" "$FAKE/loaded" || exit 3   # like launchd: no such job to boot out
+           # $FAKE/slow names a job that is still ending when launchctl gives up: it is gone after two more prints
+           if grep -qx "$2" "$FAKE/slow" 2>/dev/null; then mv "$FAKE/slow" "$FAKE/print-ends"; echo again > "$FAKE/print-ends2"; exit 37; fi
            grep -vx "${2#system/}" "$FAKE/loaded" > "$FAKE/loaded.t"; mv "$FAKE/loaded.t" "$FAKE/loaded" ;;
 esac
 exit 0
@@ -149,7 +162,7 @@ PATH="$FAKE/bin:$PATH"; export PATH
 reset_fakes() {
   echo 1 > "$FAKE/arm64"; echo 26.1 > "$FAKE/macos"; echo 104857600 > "$FAKE/free"
   printf '%s 501\nroot 0\n' "$ME" > "$FAKE/users"; echo "wheel 0" > "$FAKE/groups"; : > "$FAKE/loaded"
-  : > "$FAKE/dscl.log"; : > "$FAKE/launchctl.log"; : > "$FAKE/pkgutil.log"; rm -f "$FAKE/ps.n"
+  : > "$FAKE/dscl.log"; : > "$FAKE/launchctl.log"; : > "$FAKE/pkgutil.log"; rm -f "$FAKE/ps.n" "$FAKE/homes"
   : > "$FAKE/procs"; : > "$FAKE/stubborn"; : > "$FAKE/pkill.log"
 }
 make_payload() {  # <version>
@@ -179,6 +192,21 @@ pre; rc=$?
 expect "refusal: Intel and macOS 15 make preinstall exit non-zero" [ "$rc" -ne 0 ]
 expect "refusal: both reasons are named on stderr" sh -c "grep -q 'Apple silicon' '$T/err' && grep -q 'older than the floor' '$T/err'"
 expect "refusal: the fake root is byte-identical afterwards" [ "$before" = "$(snap)" ]
+# The Intel package (its names.sh as build-pkg writes it): Apple silicon and macOS 11 are refused, a 2014 Mac on 12 is not.
+cp "$SCRIPTS/names.sh" "$T/names.arm64"
+sed -e 's/^PKG_ARCH=.*/PKG_ARCH=x86_64/' -e "s/^MIN_MACOS_MAJOR=.*/MIN_MACOS_MAJOR=$(sed -n 's/^MIN_MACOS_MAJOR_INTEL=//p' "$T/names.arm64")/" "$T/names.arm64" > "$SCRIPTS/names.sh"
+echo 1 > "$FAKE/arm64"; echo 26.1 > "$FAKE/macos"; before=$(snap)
+pre; rc=$?
+expect "Intel package: refused on Apple silicon, and nothing changes" sh -c "[ $rc -ne 0 ] && grep -q 'with an Intel processor' '$T/err'"
+expect "Intel package: the refusal changed nothing" [ "$before" = "$(snap)" ]
+: > "$FAKE/arm64"; echo 11.7 > "$FAKE/macos"
+pre; rc=$?
+expect "Intel package: refused on macOS 11" sh -c "[ $rc -ne 0 ] && grep -q 'older than the floor, macOS 12' '$T/err'"
+echo 12.7.6 > "$FAKE/macos"
+pre; rc=$?
+expect "Intel package: taken by an Intel Mac on macOS 12" [ "$rc" -eq 0 ]
+expect "Intel package: pre-install.json says x86_64" grep -q '"arch":"x86_64"' "$DR/Library/Application Support/BoldOS/pre-install.json"
+cp "$T/names.arm64" "$SCRIPTS/names.sh"; rm -rf "$DR"; mkdir -p "$DR"; reset_fakes; make_payload 9.9.9
 echo 1 > "$FAKE/arm64"; echo 26.0 > "$FAKE/macos"; mkdir -p "$DR/usr/local/bin"; echo foreign > "$DR/usr/local/bin/boldos"
 pre; rc=$?
 expect "refusal: a foreign /usr/local/bin/boldos is refused" [ "$rc" -ne 0 ]
@@ -399,6 +427,9 @@ mkdir -p "$DR/var/boldos/data" "$DR/var/run/boldos"; echo model > "$DR/var/boldo
 # an installed app with a session agent, and a component
 mkdir -p "$DR/Library/LaunchAgents" "$DR/Library/BoldOS/components/demo/1.0" "$DR/Library/Application Support/BoldOS/data/apps/demo"
 : > "$DR/Library/LaunchAgents/co.boldos.app.demo.plist"; : > "$DR/Library/BoldOS/components/demo/1.0/demo"
+# a package's session row: its receipt names no session_agent
+: > "$DR/Library/LaunchAgents/co.boldos.app.rowapp.plist"; echo gui/501/co.boldos.app.rowapp | tee -a "$FAKE/loaded" > "$FAKE/slow"
+printf '{"v":1,"kind":"app","id":"rowapp","session_agent":null}\n' > "$AS/receipts/app-rowapp.json"
 echo appdata > "$DR/Library/Application Support/BoldOS/data/apps/demo/keep.bin"
 printf '{"v":1,"kind":"app","id":"demo","session_agent":"co.boldos.app.demo"}\n' > "$AS/receipts/app-demo.json"
 printf '{"v":1,"kind":"component","id":"demo","version":"1.0"}\n' > "$AS/receipts/component-demo.json"
@@ -450,6 +481,7 @@ expect "uninstall: the app agent is booted out for the gui uid, its plist and th
   grep -qx 'bootout gui/501/co.boldos.app.demo' '$FAKE/launchctl.log' && [ ! -e '$DR/Library/LaunchAgents/co.boldos.app.demo.plist' ] &&
   [ -f '$DR/Library/Application Support/BoldOS/data/apps/demo/keep.bin' ]"
 expect "uninstall: a kept command (boldos keep) is booted out and its plist is gone; another agent of the owner stays" sh -c "
+  grep -qx 'bootout gui/501/co.boldos.app.rowapp' '$FAKE/launchctl.log' && [ ! -e '$DR/Library/LaunchAgents/co.boldos.app.rowapp.plist' ] &&
   grep -qx 'bootout gui/501/co.boldos.keep.bot' '$FAKE/launchctl.log' && [ ! -e '$kept' ] && [ -f '$DR/Users/o/Library/LaunchAgents/other.plist' ]"
 expect "uninstall: the agents' skill and block go through the CLI as the owner (uid, gid), never by root's own edit" sh -c "
   grep -qx 'bold-sup drop-exec $(id -u) $(id -g) -- $DR/Library/BoldOS/bin/boldos skill remove' '$FAKE/launchctl.log' &&
@@ -828,6 +860,15 @@ for k in RealName IsHidden Password; do
     grep -q \"\\\"uid\\\":\$svc,\\\"id_baseline\\\":\\\"created\\\"\" '$AS/receipts/user-_boldsvc.json'"
 done
 
+# ---- 7a5b. a reinstall over the accounts that --leave-accounts left, where macOS 27 refuses to write their home and id
+# again (the M6 over ssh, 2026-12-27: the install failed)
+fresh_install
+cp "$SCRIPTS/uninstall" "$SCRIPTS/lib.sh" "$SCRIPTS/names.sh" "$DR/Library/BoldOS/releases/9.9.9/libexec/"
+DSCL_DELETE_FAIL=1 BOLD_TEST_STOP_WAIT=1 sh "$DR/Library/BoldOS/releases/9.9.9/libexec/uninstall" --keep-settings --leave-accounts >/dev/null 2>&1
+ids=$(cat "$FAKE/users"); make_payload 9.9.9
+( DSCL_KEEP=1; export DSCL_KEEP; pre >/dev/null 2>&1 && post >/dev/null 2>&1 ); rc=$?
+expect "reinstall over left accounts, home and id locked by macOS: exit 0, the same ids" sh -c "[ $rc -eq 0 ] && [ \"\$(cat '$FAKE/users')\" = '$ids' ]"
+
 # ---- 7a6. a reinstall over accounts an uninstall left (--leave-accounts) whose live ids are not the recorded ones:
 # postinstall writes nothing to them (no Password, home, shell or group), keeps their receipts, warns, and the install
 # still succeeds; the matching account is set again as before
@@ -1073,7 +1114,7 @@ for case in fails absent; do
   printf '{"v":1,"kind":"app","id":"demo","session_agent":"co.boldos.app.demo"}\n' > "$AS/receipts/app-demo.json"
   if [ $case = fails ]; then echo gui/501/co.boldos.app.demo > "$FAKE/print-fails"; else rm -f "$FAKE/print-fails"; fi
   : > "$FAKE/launchctl.log"
-  BOLD_TEST_GUI_UIDS=501 sh "$DR/Library/BoldOS/releases/9.9.9/libexec/uninstall" --keep-settings >/dev/null 2>"$T/err"
+  BOLD_TEST_AGENT_WAIT=1 BOLD_TEST_GUI_UIDS=501 sh "$DR/Library/BoldOS/releases/9.9.9/libexec/uninstall" --keep-settings >/dev/null 2>"$T/err"
   if [ $case = fails ]; then
     expect "print fails (exit 5): the agent is booted out and the failure is named" sh -c "
       grep -q 'bootout.*co.boldos.app.demo' '$FAKE/launchctl.log' && grep -q 'treating it as loaded' '$T/err'"
@@ -1137,8 +1178,8 @@ expect "build-pkg: the launcher loop is bold-launch's NAMES" sh -c "[ -n '$launc
 expect "build-pkg: the launcher loop and the guard use the one list" sh -c "
   grep -q '^for n in \$LAUNCHED; do\$' '$BP' && grep -q 'check-release-bins.sh\" \"\$REL\" \$LAUNCHED\$' '$BP'"
 # CARGO_TARGET_DIR: build-pkg copies every binary from cargo's real output folder, never a fixed target/release.
-expect "build-pkg: the binaries come from \${CARGO_TARGET_DIR:-target}/release" sh -c "
-  grep -q '^TGT=\"\${CARGO_TARGET_DIR:-target}/release\"\$' '$BP' && ! grep -v '^ *#' '$BP' | grep -q 'target/release'"
+expect "build-pkg: the binaries come from \${CARGO_TARGET_DIR:-target}, the Intel ones from its x86_64 folder" sh -c "
+  grep -q '^TGT=\"\${CARGO_TARGET_DIR:-target}/\${TARGET:+\$TARGET/}release\"\$' '$BP' && ! grep -v '^ *#' '$BP' | grep -q 'target/release'"
 # The release version reaches the binaries: build-pkg gives it to cargo, and bold-helperd reads it at build time.
 expect "build-pkg: cargo builds with BOLD_BUILD_VERSION, which bold-helperd's VERSION reads" sh -c "
   grep -q '^BOLD_BUILD_VERSION=\"\$VERSION\" cargo build --release ' '$BP' &&

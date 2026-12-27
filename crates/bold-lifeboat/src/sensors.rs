@@ -800,7 +800,7 @@ impl Sensors {
             thermal_raw: None,
             thermal: ThermalHyst::default(),
             // Root only (EPERM otherwise): no buffer, no call, `zone_map` null. Lazily backed pages: the kernel's
-            // copy-out touches only what the snapshot fills (288 bytes per process).
+            // copy-out touches only what the snapshot fills (at most 288 bytes per process).
             jetsam: if bold_sys::euid() == 0 {
                 vec![0; bold_sys::jetsam_buf_len(rows)]
             } else {
@@ -918,7 +918,8 @@ impl Sensors {
             seg_limit: int(c"vm.compressor.segment.limit"),
             pages,
             page_limit,
-            wired_pages: int(c"vm.page_wired_count"),
+            // macOS 12 and 15 have only the second name.
+            wired_pages: int(c"vm.page_wired_count").or_else(|| int(c"vm.page_wire_count")),
             pagesize: self.pagesize,
             mem_bytes: Some(c.sys.mem_bytes).filter(|m| *m > 0),
             mbuf_drops: bold_sys::mbuf_denied().map(|d| u64::from(d.0)),

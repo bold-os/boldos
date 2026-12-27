@@ -5,6 +5,7 @@
  "summary": "A hosted app",
  "tier": "verified",
  "component": "mes",
+ "apple_silicon": true,
  "bundled": null,
  "data": ["state", "home", "cell"],
  "ports": [8495, 8509],

@@ -77,6 +77,10 @@ pub enum IdKind {
     Subject,
     /// A place id from the disk report (R1.4), for example one stale worktree or one cache. Never a path.
     Place,
+    /// A place id, or a folder in the owner's home (`folder_ok`: `/…` or `~/…`), for `spotlight.*`. The root helper never
+    /// reads what is in the folder: a worker checks it as the owner, and the path goes as text into Spotlight's list and a
+    /// receipt.
+    Folder,
     /// A cleanup class from the disk report (R1.4), for example `build-output` or `caches`.
     DiskClass,
     /// A plugin id (`ident::plugin_id_ok`): `a-z`, `0-9` and `-`, a letter first, at most 40 bytes.
@@ -425,6 +429,9 @@ pub static VERBS: &[Verb] = &[
     // device daemon's status, read over its socket by the CLI as the caller. The daemon (`device serve`) and the acts
     // (`device enroll|forget|up|down|lease|renew|release|with`) are CLI-local commands, not verbs.
     verb("device", O, &[]).local(),
+    // Cover, the owner's app that hides the screen while agents work (docs/parts/cover.md): its state and whether an agent can
+    // use the screen, read by the CLI as the caller. `cover up|lock|watch` are CLI-local commands, not verbs.
+    verb("cover", O, &[]).local(),
     // The consent prompts (TCC) this Mac shows, who each is for and how it was answered, the grants that changed and
     // the programs TCC refuses (docs/parts/tcc.md): the watcher's folder, read by the CLI as the caller. The watcher is a
     // row of the root supervisor tree; `tcc run` is a CLI-local command, not a verb.
@@ -750,17 +757,30 @@ pub static VERBS: &[Verb] = &[
     verb(
         "spotlight.exclude",
         R,
-        &[req("place", PLACE), opt("dry_run", ArgKind::Bool)],
+        &[
+            req("place", ArgKind::Id(IdKind::Folder)),
+            opt("dry_run", ArgKind::Bool),
+        ],
     ),
     verb(
         "spotlight.include",
         R,
-        &[req("place", PLACE), opt("dry_run", ArgKind::Bool)],
+        &[
+            req("place", ArgKind::Id(IdKind::Folder)),
+            opt("dry_run", ArgKind::Bool),
+        ],
     ),
     //
     // R1.8 admission: may a heavy job start now? One verdict and the readings (`docs/parts/room.md`). The CLI's
     // `boldos slot run -- CMD` asks it before a start above the floor.
     verb("room", O, &[]),
+    //
+    // Who listens on which TCP port, and which installed app's port another program holds (`docs/parts/ports.md`).
+    verb(
+        "ports",
+        O,
+        &[opt("port", ArgKind::Int { min: 1, max: 65535 })],
+    ),
     //
     // Plugins (`docs/parts/plugins.md`): helperd keeps the receipts and the trusted sources; the CLI does the rest as
     // the owner. `plugin` lists the receipts and sources. `plugin.record` rises when it changes an installed
@@ -823,6 +843,7 @@ fn id_ok(kind: IdKind, s: &str) -> bool {
         IdKind::Sha256 => return sha256_ok(s),
         IdKind::Version => return plugin_version_ok(s),
         IdKind::PrefValue => return pref_value_ok(s),
+        IdKind::Folder if s.starts_with(['/', '~']) => return folder_ok(s),
         _ => {}
     }
     if kind == IdKind::Host {
@@ -851,6 +872,16 @@ pub fn pref_value_ok(s: &str) -> bool {
             .all(|c| (0x20..0x7f).contains(&c) && !matches!(c, b'"' | b'\\' | b'{' | b'}'))
         && !s.starts_with([' ', '-'])
         && !s.split(['/', ':']).any(|part| part == "..")
+}
+
+/// A folder as text: `/…` or `~/…`, at most 1024 bytes (macOS's longest path), no `.` or `..` part, no control character, and
+/// no `"` or `\`: the uninstall script reads the path out of its receipt with `sed`.
+pub fn folder_ok(s: &str) -> bool {
+    let rest = s.strip_prefix("~/").or_else(|| s.strip_prefix('/'));
+    s.len() <= 1024
+        && !s.chars().any(|c| c.is_control() || matches!(c, '"' | '\\'))
+        && rest.is_some_and(|r| !r.trim_matches('/').is_empty())
+        && !s.split('/').any(|part| matches!(part, "." | ".."))
 }
 
 /// The general id rule: 1 to 96 bytes of `a-z`, `0-9`, `.`, `_`, `-`, a letter or a digit first.
@@ -1102,6 +1133,47 @@ mod tests {
         assert!(validate_args(v, &obj(vec![])).is_ok());
         assert!(validate_args(v, &obj(vec![("accept", b(true))])).is_err());
         assert!(validate_args(v, &obj(vec![("accept_as_is", s("yes"))])).is_err());
+    }
+
+    #[test]
+    fn only_the_spotlight_verbs_take_a_folder_and_only_a_plain_one() {
+        let takes = |v: &Verb, x: &str| {
+            let a = v.args.iter().find(|a| a.name == "place")?;
+            Some(check_arg(v.name, a, &s(x)).is_ok())
+        };
+        for v in VERBS {
+            let spot = v.name.starts_with("spotlight.");
+            if let Some(ok) = takes(v, "/Users/a/build") {
+                assert_eq!(ok, spot, "{}", v.name);
+            }
+        }
+        let v = find("spotlight.exclude").unwrap();
+        for ok in [
+            "library-caches",
+            "~/boldos-worker",
+            "~/My Code/",
+            "/Users/a/é",
+        ] {
+            assert_eq!(takes(v, ok), Some(true), "{ok}");
+        }
+        let long = format!("/{}", "a".repeat(1024));
+        for bad in [
+            "",
+            "/",
+            "~",
+            "~/",
+            "//",
+            "~bob/x",
+            "git/x",
+            "~/../b",
+            "/Users/a/./b",
+            "/a\nb",
+            "/a\"b",
+            "/a\\b",
+            &long,
+        ] {
+            assert_eq!(takes(v, bad), Some(false), "{bad:?}");
+        }
     }
 
     #[test]

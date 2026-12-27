@@ -1603,6 +1603,61 @@ fn picks(w: &Work, p: &Place) -> bool {
     (w.class.is_empty() || p.class == w.class) && (w.place.is_empty() || p.id == w.place)
 }
 
+/// macOS's own folders in a home. An agent does not take a whole one out of the owner's search.
+const STANDARD: [&str; 9] = [
+    "Applications",
+    "Desktop",
+    "Documents",
+    "Downloads",
+    "Library",
+    "Movies",
+    "Music",
+    "Pictures",
+    "Public",
+];
+
+/// Is `p` one of macOS's own folders, or a whole cloud drive (iCloud Drive, or one drive of another provider)?
+fn standard(home: &Path, p: &Path) -> bool {
+    let rel = p.strip_prefix(home).unwrap_or(p);
+    let drives = Path::new("Library/CloudStorage");
+    let icloud = Path::new("Library/Mobile Documents");
+    STANDARD.iter().any(|x| rel == Path::new(x))
+        || rel == drives
+        || rel.parent() == Some(drives)
+        || rel == icloud
+        || rel == icloud.join("com~apple~CloudDocs")
+}
+
+/// `p`, when it is a real folder inside `home` that BoldOS may exclude. It must be its own real path: Spotlight's list holds
+/// the text, so a link on the way would name another folder. A folder that holds a never-touch path is refused too.
+fn own_folder(home: &Path, fence: &Fence, p: &Path) -> Result<PathBuf, String> {
+    let name = p.display();
+    let real = fs::canonicalize(p).map_err(|e| format!("{name}: {e}"))?;
+    if real != p {
+        return Err(format!("{name} is really {}: name that", real.display()));
+    }
+    let m = fs::symlink_metadata(&real).map_err(|e| format!("{name}: {e}"))?;
+    if !m.is_dir() {
+        return Err(format!("{name} is not a folder"));
+    }
+    if real == home || !real.starts_with(home) {
+        return Err(format!("{name} is not inside the owner's home folder"));
+    }
+    if standard(home, &real) {
+        return Err(format!(
+            "{name} is a standard folder that the owner searches: name a folder in it, or add it in System Settings > \
+             Spotlight > Search Privacy"
+        ));
+    }
+    if let Some(why) = fence.spares(&real) {
+        return Err(format!("{name}: {why}"));
+    }
+    if !fence.same_volume(&m) {
+        return Err(format!("{name} is on another volume"));
+    }
+    Ok(real)
+}
+
 /// `work` with the in-use source given: `in_use_list` in production, a fixed list in tests (the real `ps` and
 /// `lsof` list the whole Mac and can fail on a loaded box).
 fn work_with(w: &Work, in_use_now: InUse) -> Value {
@@ -1611,6 +1666,12 @@ fn work_with(w: &Work, in_use_now: InUse) -> Value {
     // The real path: git names worktrees by it, and a home under a symbolic link would put them "outside".
     let home = fs::canonicalize(&w.home).unwrap_or_else(|_| w.home.clone());
     let fence = Fence::new(&home, &w.never).marked(&w.marks);
+    if w.op == Op::Resolve && w.place.starts_with('/') {
+        return match own_folder(&home, &fence, Path::new(&w.place)) {
+            Ok(p) => obj(vec![("path", s(&p.to_string_lossy()))]),
+            Err(e) => obj(vec![("error", s(&e))]),
+        };
+    }
     let until = (w.op == Op::Report).then(|| start + w.part(SCAN_BUDGET));
     let mut sc = scan_with(&home, w.reads_worktrees(), &w.tool_root, &fence, until);
     let swept = w
@@ -2823,19 +2884,35 @@ fn not_run(mut e: Envelope, why: &str) -> (ExitCode, Envelope) {
     (ExitCode::StateConflict, e)
 }
 
-/// The path of one place, found again as the owner (for `spotlight.exclude`), and the home folder's real path.
+/// The path of one place, found again as the owner (for `spotlight.exclude`), and the home folder's real path. A `place` that
+/// is an absolute path is a folder of the owner's, checked by the worker (`own_folder`).
 pub fn resolve(ctx: &Ctx, place: &str) -> Result<(PathBuf, PathBuf), String> {
     let home = home(ctx)?;
-    let mut w = Work::new(Op::Resolve, home.clone());
+    let mut w = Work::new(Op::Resolve, home);
     w.place = place.to_string();
     let v = run_worker(ctx, &w)?;
     let p = PathBuf::from(v.str_of("path").unwrap_or_default());
-    Ok((p, fs::canonicalize(&home).unwrap_or(home)))
+    Ok((p, real_home(ctx)?))
+}
+
+/// The owner's home folder, by its real path.
+pub fn real_home(ctx: &Ctx) -> Result<PathBuf, String> {
+    let home = home(ctx)?;
+    Ok(fs::canonicalize(&home).unwrap_or(home))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_on_another_volume_is_refused() {
+        // The home is named as `/`, so that a folder of another volume (`/dev` is devfs) is "inside" it.
+        let fence = Fence::new(Path::new("/"), &[]);
+        let own = |p: &str| own_folder(Path::new("/"), &fence, Path::new(p));
+        assert!(own("/dev").unwrap_err().contains("another volume"));
+        assert!(own("/usr/bin").is_ok(), "negative control");
+    }
 
     /// The fence (own-Mac B4): `/Volumes` is never walked whatever the list says; an owner's entry fences its
     /// subtree by component (`~/git` is not `~/github`), also through a link to it; another volume (`/dev` is devfs)
@@ -2852,6 +2929,11 @@ mod tests {
         assert!(!open.allows(Path::new("/Volumes")));
         assert!(!open.allows(Path::new("/dev")), "another volume");
         assert!(open.allows(&home.join("nothing-here")));
+        let data = Fence::new(&home, &["/System/Volumes/Data/Users/a/git".to_string()]);
+        assert!(
+            data.fenced_name(Path::new("/Users/a/git/x")),
+            "one folder, two names"
+        );
         let f = Fence::new(&home, &["~/code".to_string(), "/opt/analytics".to_string()]);
         assert!(
             !f.allows(&home.join("git/app")),

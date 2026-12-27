@@ -197,6 +197,13 @@ pub fn sysctl_int_c(name: &CStr) -> Option<i64> {
     int_of(&b, n)
 }
 
+/// The kernel's major version (`kern.osrelease`: 21 is macOS 12, 24 is 15, 25 is 26), or None.
+pub fn darwin_major() -> Option<u32> {
+    let mut b = [0u8; 32];
+    let n = sysctl_raw_c(c"kern.osrelease", &mut b)?;
+    std::str::from_utf8(b.get(..n)?).ok()?.split('.').next()?.parse().ok()
+}
+
 /// `vm.swapusage` (`xsw_usage`: total, avail, used as u64, then the page size): (total, avail) bytes, or None.
 pub fn swap_usage() -> Option<(u64, u64)> {
     let mut b = [0u8; 32];
@@ -1058,7 +1065,11 @@ pub fn notify_state(token: i32) -> Result<u64, u32> {
 const MEMORYSTATUS_CMD_GET_JETSAM_SNAPSHOT: u32 = 3;
 const MEMORYSTATUS_SNAPSHOT_ON_DEMAND: u32 = 1;
 pub const JETSAM_HEADER: usize = 200;
+/// The entry of macOS 26 and 27, and the largest known: the buffer is sized with it.
 pub const JETSAM_ENTRY: usize = 288;
+/// The entry sizes of Apple's kernels, largest first: macOS 26 and 27, macOS 15, macOS 12. Every offset read here is the
+/// same in all of them (docs/history/prior-art/intel.md, 1.4).
+const JETSAM_ENTRIES: [usize; 3] = [JETSAM_ENTRY, 280, 256];
 const ZONE_STATS: usize = 24;
 
 /// The buffer an on-demand snapshot needs for `procs` processes: the header and `procs` + 2 entries (the kernel adds
@@ -1144,15 +1155,22 @@ impl JetsamEntry {
     }
 }
 
-/// The entries of a snapshot (at most `entry_count`, and only whole entries inside `snap`). No allocation. Pure: it only
-/// reads bytes, so a fixture tests it as a normal user (the snapshot itself needs root).
+/// The size of one entry in a body of `body` bytes that holds `count` entries: a known size that divides the body and has
+/// room for `count`. When none has the room but today's size divides the body, that one (the count is then too high, and
+/// the whole entries are read). None: a layout not known here, and then nothing is read (a wrong size gives false pids).
+fn jetsam_stride(body: usize, count: usize) -> Option<usize> {
+    let fits = |s: &usize| body.is_multiple_of(*s) && body.checked_div(*s).is_some_and(|n| n >= count);
+    JETSAM_ENTRIES.into_iter().find(fits).or_else(|| body.is_multiple_of(JETSAM_ENTRY).then_some(JETSAM_ENTRY))
+}
+
+/// The entries of a snapshot (its first `entry_count`; `snap` is exactly the bytes the kernel wrote). None of them when
+/// the entry size is not known. No allocation. Pure: it only reads bytes, so a fixture tests it as a normal user (the
+/// snapshot itself needs root).
 pub fn jetsam_entries(snap: &[u8]) -> impl Iterator<Item = JetsamEntry> + '_ {
     let count = u64_at(snap, 192).and_then(|c| usize::try_from(c).ok()).unwrap_or(0);
-    snap.get(JETSAM_HEADER..)
-        .unwrap_or(&[])
-        .as_chunks::<JETSAM_ENTRY>()
-        .0
-        .iter()
+    let body = snap.get(JETSAM_HEADER..).unwrap_or(&[]);
+    let (stride, count) = jetsam_stride(body.len(), count).map_or((JETSAM_ENTRY, 0), |s| (s, count));
+    body.chunks_exact(stride)
         .take(count)
         .filter_map(|e| {
             Some(JetsamEntry {
@@ -1593,9 +1611,10 @@ mod tests {
             secs >= 0.8 * thread && secs <= 1.25 * process + 0.01,
             "ticks {ticks} / hz {hz} = {secs} s; this thread's CPU {thread} s, the process's {process} s"
         );
+        // Against the process's CPU: under Rosetta the thread clock runs 42 times too slow (2026-12-27).
         if hz != 1_000_000_000 {
             let as_ns = ticks as f64 / 1e9;
-            assert!(as_ns < 0.8 * thread, "the wrong unit would not pass: {as_ns}");
+            assert!(as_ns < 0.8 * process, "the wrong unit would not pass: {as_ns}");
         }
     }
 
@@ -1792,7 +1811,28 @@ mod tests {
         assert_eq!((m[0].pid, m[0].name_bytes(), m[0].pages, m[0].compressed_pages, m[0].iokit_pages), (77, &b"Safari"[..], 1000, 300, 40));
         assert_eq!((m[1].pid, m[1].pages, m[1].compressed_pages, m[1].iokit_pages), (88, 2000, 600, 80));
         assert_eq!(jetsam_entries(&b[..100]).count(), 0, "shorter than the header");
-        assert_eq!(jetsam_entries(&b[..JETSAM_HEADER + JETSAM_ENTRY + 10]).count(), 1, "only whole entries");
+        assert_eq!(jetsam_entries(&b[..JETSAM_HEADER + JETSAM_ENTRY + 10]).count(), 0, "a cut snapshot is not guessed at");
+    }
+
+    /// Each kernel's entry size is found from the bytes: macOS 12, 15 and 26, with the process count of a real Mac and with
+    /// a count that another size divides too. Negative control: a size of no known kernel reads as nothing.
+    #[test]
+    fn the_jetsam_entry_size_of_each_macos_is_found() {
+        for size in JETSAM_ENTRIES {
+            for count in [1usize, 9, 35, 36, 288, 610] {
+                let mut b = vec![0u8; JETSAM_HEADER + size * count];
+                b[192..200].copy_from_slice(&(count as u64).to_ne_bytes());
+                for i in 0..count {
+                    let e = JETSAM_HEADER + i * size;
+                    b[e..e + 4].copy_from_slice(&(i as i32 + 1).to_ne_bytes());
+                }
+                let pids: Vec<i32> = jetsam_entries(&b).map(|e| e.pid).collect();
+                assert_eq!(pids, (1..=count as i32).collect::<Vec<_>>(), "{size} bytes, {count} entries");
+            }
+        }
+        let mut b = vec![0u8; JETSAM_HEADER + 304 * 7];
+        b[192..200].copy_from_slice(&7u64.to_ne_bytes());
+        assert_eq!(jetsam_entries(&b).count(), 0, "304 bytes is no known entry");
     }
 
     /// A snapshot built by hand at the probe's offsets parses back; a short or empty one does not. On this Mac as a
@@ -1806,7 +1846,7 @@ mod tests {
         b[24 + 72..24 + 80].copy_from_slice(&(6u64 << 30).to_ne_bytes());
         b[24 + 80..24 + 88].copy_from_slice(&(4u64 << 30).to_ne_bytes());
         b[24 + 88..24 + 88 + 14].copy_from_slice(b"VM.map.entries");
-        b[192..200].copy_from_slice(&9u64.to_ne_bytes());
+        b[192..200].copy_from_slice(&5u64.to_ne_bytes());
         let e = JETSAM_HEADER + JETSAM_ENTRY;
         b[e..e + 4].copy_from_slice(&4242i32.to_ne_bytes());
         b[e + 4..e + 9].copy_from_slice(b"mapsy");
@@ -1815,9 +1855,11 @@ mod tests {
         assert_eq!((z.size, z.capacity, z.largest_size), (5 << 30, 6 << 30, 4 << 30));
         assert_eq!(z.largest(), b"VM.map.entries");
         let es: Vec<_> = jetsam_entries(&b).collect();
-        assert_eq!(es.len(), 5, "count 9, but only 5 whole entries fit the buffer");
+        assert_eq!(es.len(), 5);
         assert_eq!((es[1].pid, es[1].name_bytes(), es[1].regions), (4242, &b"mapsy"[..], 70_000_000));
         assert!(zone_map_of(&b[..199]).is_none(), "shorter than the header");
+        b[192..200].copy_from_slice(&9u64.to_ne_bytes());
+        assert_eq!(jetsam_entries(&b).count(), 5, "count 9, but only 5 whole entries fit the buffer");
         assert_eq!(jetsam_entries(&b[..100]).count(), 0);
         let mut small = vec![0u8; 64];
         match jetsam_snapshot_into(&mut small) {

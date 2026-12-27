@@ -10,12 +10,8 @@ use std::ops::Range;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-/// Each tool, its folder under `$HOME`, and the file in it that it reads in every session. The folder is there once the
-/// tool has run. BoldOS never makes it.
-pub const TOOLS: [(&str, &str, &str); 2] = [
-    ("Claude Code", ".claude", "CLAUDE.md"),
-    ("Codex", ".codex", "AGENTS.md"),
-];
+/// Each tool and its folder under `$HOME`. The folder is there once the tool has run. BoldOS never makes it.
+pub const TOOLS: [(&str, &str); 2] = [("Claude Code", ".claude"), ("Codex", ".codex")];
 
 const BEGIN: &str = "<!-- boldos:begin -->";
 const END: &str = "<!-- boldos:end -->";
@@ -29,6 +25,7 @@ BoldOS looks after this Mac through one command, `boldos` (`/usr/local/bin/boldo
 
 - Do not use `sudo`. Exit code 3 from `boldos` means that a person must act: give them its `run` line and wait.
 - Before heavy work (a build, a test suite, a model load), ask `boldos room`. Then run it with `boldos slot run -- <command>`.
+- A port is in use: `boldos ports <port>` names the program. Do not stop a program that you did not start.
 - iOS tests: `boldos sim run -- <command>`. Never use a simulator that you find.
 - A command that must stay up after your session: `boldos keep add <name> -- <command>`.
 - Never start a browser on the owner's profile. `boldos browser run -- <command>` gives a temporary one.
@@ -111,6 +108,11 @@ pub enum Step {
     Nothing(PathBuf),
     /// A symlink: the owner changes the file it points at.
     ByHand(PathBuf),
+}
+
+/// Does the file have a block, of any release?
+pub fn has_block(path: &Path) -> bool {
+    matches!(read(path), Ok(Some(now)) if matches!(find(&now.text), Ok(Some(_))))
 }
 
 /// The step that puts the current block in `path`.

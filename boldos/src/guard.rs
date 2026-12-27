@@ -279,12 +279,23 @@ pub fn spawn_policy(priority: Priority, nofile: Option<u64>, nproc: Option<u64>,
             nproc.map_or(room, |want| want.min(room)).max(LIMIT_MIN)
         }
     };
-    let pcontrol_kill = match priority {
-        Priority::Background => true,
-        Priority::Normal => pcontrol_opt_in,
-        Priority::Critical | Priority::Control => false,
-    };
+    let pcontrol_kill = kill_mark_known()
+        && match priority {
+            Priority::Background => true,
+            Priority::Normal => pcontrol_opt_in,
+            Priority::Critical | Priority::Control => false,
+        };
     SpawnPolicy { nice, iopol, nofile: nofile.unwrap_or(DEFAULT_NOFILE), nproc, pcontrol_kill }
+}
+
+/// Does this macOS's taskpolicy know `-P`? From macOS 26 (Darwin 25). An older one exits with a usage error, so a row
+/// behind it would never start: there a row runs without the mark, and the safety ballast is off. Unreadable: as before.
+pub fn kill_mark_known() -> bool {
+    kill_mark_on(bold_sys::darwin_major())
+}
+
+fn kill_mark_on(darwin: Option<u32>) -> bool {
+    darwin.is_none_or(|v| v >= 25)
 }
 
 /// The argv `bold run` execs: the row's own, behind `taskpolicy` when the policy sets a disk I/O policy (`-d <policy>`)
@@ -1333,6 +1344,13 @@ mod tests {
         assert_eq!(v, ["/usr/sbin/taskpolicy", "-d", "utility", "/x/ollama", "serve"]);
         assert_eq!(wrap_argv("/x/ollama", &argv, Some("utility"), false, false), ("/x/ollama".into(), argv.clone()));
         assert_eq!(wrap_argv("/x/ollama", &argv, None, false, true), ("/x/ollama".into(), argv));
+    }
+
+    #[test]
+    fn the_kill_mark_is_used_from_macos_26() {
+        assert!(kill_mark_on(Some(25)) && kill_mark_on(Some(27)) && kill_mark_on(None));
+        assert!(!kill_mark_on(Some(24)) && !kill_mark_on(Some(21)), "macOS 15 and 12: such a row would not start");
+        assert!(bold_sys::darwin_major().is_some_and(|v| v >= 21), "{:?}", bold_sys::darwin_major());
     }
 
     #[test]

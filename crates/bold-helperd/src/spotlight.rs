@@ -4,11 +4,12 @@
 //! and changes the list only through `bold-mdexclude` (`Config::mdexclude`, built from `vendor/mdexclude`), with a
 //! fixed argv, no shell and a timeout. That program calls the private CoreServices functions System Settings uses
 //! (`_MDCopyExclusionList`, `_MDSetExclusion`) and reads the list back after each change. The path comes from a place
-//! id of the disk report, found again as the owner (`disk::resolve`), and must be inside the owner's home folder. It is
-//! stored in the firmlinked form (`/Users/...`), the form Spotlight stores.
+//! id of the disk report, found again as the owner, or it is a folder that the caller named, checked as the owner
+//! (`disk::resolve`). It must be inside the owner's home folder. It is stored in the firmlinked form (`/Users/...`), the
+//! form Spotlight stores.
 //!
 //! Reversible by design: before BoldOS adds a path it writes a receipt, `<state>/receipts/spotlight-<place>.json`
-//! (the path, the txn, the time). `spotlight.include` removes only a path that has a BoldOS receipt, then the
+//! (the path, the txn, the time); for a named folder `<place>` is `folder-` and a part of the SHA-256 of its path. `spotlight.include` removes only a path that has a BoldOS receipt, then the
 //! receipt. A path that was in the list before BoldOS came gets no receipt, so `include` never removes the owner's
 //! own exclusion. A dry run answers with the plan (the path, and whether the list changes) and changes nothing.
 //!
@@ -22,6 +23,7 @@
 //! with `UNSUPPORTED`), and `mds` dropping a request while busy (the program waits up to 3.5 s, then sends once more).
 
 use crate::answer::{done, refuse};
+pub use crate::diskbase::firmlink_form;
 use crate::exclusion::{self, Failed, Unmade};
 use crate::exec;
 use crate::Ctx;
@@ -49,6 +51,37 @@ pub const NO_TOOL: &str =
 
 pub fn receipt_path(ctx: &Ctx, place: &str) -> PathBuf {
     ctx.dir("receipts").join(format!("spotlight-{place}.json"))
+}
+
+/// The receipt with `path` in it, whatever id it was made under: a folder can be named by its place id and by its path. An
+/// app's own (`pkgneeds.rs`) belongs to the app.
+fn receipt_of(ctx: &Ctx, path: &str) -> Option<PathBuf> {
+    let all = std::fs::read_dir(ctx.dir("receipts")).ok()?;
+    all.flatten().map(|e| e.path()).find(|p| {
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        name.starts_with("spotlight-")
+            && !name.starts_with("spotlight-app-")
+            && name.ends_with(".json")
+            && exclusion::path_of(p).as_deref() == Some(path)
+    })
+}
+
+/// What the caller named: a place id, or a folder (`/…`, `~/…`).
+enum Named {
+    Place(String),
+    /// As Spotlight stores it: absolute, firmlinked, no slash at its end.
+    Folder(String),
+}
+
+fn named(ctx: &Ctx, arg: &str) -> Result<Named, String> {
+    let path = match arg.strip_prefix("~/") {
+        Some(rest) => crate::disk::real_home(ctx)?.join(rest.trim_start_matches('/')),
+        None if arg.starts_with('/') => PathBuf::from(arg),
+        None => return Ok(Named::Place(arg.to_string())),
+    };
+    // `components` drops a double slash and the one at the end.
+    let plain: PathBuf = firmlink_form(&path).components().collect();
+    Ok(Named::Folder(plain.to_string_lossy().into_owned()))
 }
 
 /// Run `bold-mdexclude` with `args`: its JSON answer, or the exit code and the sentence for the caller.
@@ -97,14 +130,6 @@ pub fn read_list(ctx: &Ctx) -> Result<Vec<String>, Failed> {
         .collect())
 }
 
-/// The firmlinked form Spotlight stores: `/System/Volumes/Data/Users/<name>/...` is `/Users/<name>/...`.
-pub fn firmlink_form(path: &Path) -> PathBuf {
-    match path.strip_prefix("/System/Volumes/Data") {
-        Ok(rest) if rest.starts_with("Users") => Path::new("/").join(rest),
-        _ => path.to_path_buf(),
-    }
-}
-
 /// A path that may go in the list: absolute, inside the owner's home folder (not the folder itself), one line.
 pub fn path_ok(path: &Path, home: &Path) -> bool {
     path.is_absolute()
@@ -116,7 +141,7 @@ pub fn path_ok(path: &Path, home: &Path) -> bool {
             .any(|c| c == std::path::Component::ParentDir)
 }
 
-/// `spotlight.exclude` (`exclude` true) or `spotlight.include`, for one place.
+/// `spotlight.exclude` (`exclude` true) or `spotlight.include`, for one place or folder.
 pub fn run(
     ctx: &Ctx,
     exclude: bool,
@@ -133,7 +158,15 @@ pub fn run(
 
 fn exclude_place(ctx: &Ctx, place: &str, dry_run: bool, txn: &str) -> (ExitCode, Envelope) {
     let act = "spotlight.exclude";
-    let (path, home) = match crate::disk::resolve(ctx, place) {
+    let (asked, id) = match named(ctx, place) {
+        Ok(Named::Place(id)) => (id.clone(), id),
+        Ok(Named::Folder(p)) => {
+            let sum = bold_proto::sha256::hex(&bold_proto::sha256::sha256(p.as_bytes()));
+            (p, format!("folder-{}", &sum[..16]))
+        }
+        Err(e) => return refuse(act, ExitCode::Internal, &e, None),
+    };
+    let (path, home) = match crate::disk::resolve(ctx, &asked) {
         Ok((p, h)) => (firmlink_form(&p), firmlink_form(&h)),
         Err(e) => return refuse(act, ExitCode::Usage, &e, Some("boldos disk")),
     };
@@ -150,7 +183,9 @@ fn exclude_place(ctx: &Ctx, place: &str, dry_run: bool, txn: &str) -> (ExitCode,
         Err((code, e)) => return refuse(act, code, &e, None),
     };
     let text = path.to_string_lossy().into_owned();
-    let receipt = receipt_path(ctx, place);
+    let made = receipt_of(ctx, &text);
+    // One receipt for a path: a second one would outlive the include, and then name an exclusion of the owner's.
+    let receipt = made.clone().unwrap_or_else(|| receipt_path(ctx, &id));
     let data = |add: bool, note: &str| {
         obj(vec![
             ("place", s(place)),
@@ -162,7 +197,7 @@ fn exclude_place(ctx: &Ctx, place: &str, dry_run: bool, txn: &str) -> (ExitCode,
         ])
     };
     if list.contains(&text) {
-        let note = if receipt.is_file() {
+        let note = if made.is_some() {
             "excluded already, by BoldOS"
         } else {
             "excluded already, not by BoldOS: no receipt, so spotlight include will not remove it"
@@ -176,7 +211,7 @@ fn exclude_place(ctx: &Ctx, place: &str, dry_run: bool, txn: &str) -> (ExitCode,
             data(true, "would add the path to Spotlight's exclusions"),
         );
     }
-    let added = exclusion::add(&receipt, "spotlight", place, &text, txn, || {
+    let added = exclusion::add(&receipt, "spotlight", &id, &text, txn, || {
         change(ctx, &text, true)
     });
     match added {
@@ -245,8 +280,27 @@ pub fn include_path(ctx: &Ctx, id: &str) -> Result<(), String> {
 
 fn include_place(ctx: &Ctx, place: &str, dry_run: bool) -> (ExitCode, Envelope) {
     let act = "spotlight.include";
-    let receipt = receipt_path(ctx, place);
-    let Some(path) = exclusion::path_of(&receipt) else {
+    // The folder may be gone, so nothing looks at it: its receipt is found by the path in it.
+    let receipt = match named(ctx, place) {
+        // By its place id: it may have been excluded by its path.
+        // `app-…` is the name of an app's own receipt (`pkgneeds.rs`), which the app's remove takes back.
+        Ok(Named::Place(id)) if id.starts_with("app-") => None,
+        Ok(Named::Place(id)) => match Some(receipt_path(ctx, &id)).filter(|p| p.is_file()) {
+            Some(r) => Some(r),
+            None => match crate::disk::resolve(ctx, &id) {
+                Ok((path, _)) => receipt_of(ctx, &firmlink_form(&path).to_string_lossy()),
+                // The folder can be gone, or the report could not be made: its exclusion may still be there.
+                Err(e) => {
+                    let why = format!("{e}. If you excluded it by its folder, name the folder: spotlight include ~/...");
+                    return refuse(act, ExitCode::Usage, &why, Some("boldos disk"));
+                }
+            },
+        },
+        Ok(Named::Folder(path)) => receipt_of(ctx, &path),
+        Err(e) => return refuse(act, ExitCode::Internal, &e, None),
+    };
+    let found = receipt.and_then(|r| exclusion::path_of(&r).map(|path| (r, path)));
+    let Some((receipt, path)) = found else {
         return refuse(
             act,
             ExitCode::Usage,

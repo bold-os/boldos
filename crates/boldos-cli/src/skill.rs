@@ -1,6 +1,7 @@
 //! `boldos skill install`: copy the compiled-in skill to the invoking user's home, for Claude Code
 //! (`~/.claude/skills/boldos/`) and for other agents (`~/.agents/skills/boldos/`), and put the BoldOS block in the
-//! instructions that Claude Code and Codex read in every session (`agent_note.rs`). `boldos skill remove` undoes both.
+//! instructions that Claude Code and Codex read in every session (`agent_note.rs`), and add `boldos mcp` to their MCP
+//! servers (`agent_mcp.rs`). `boldos skill remove` undoes all three. A second Claude Code folder (`~/.claude-*`) is done too.
 //!
 //! They run as the person who typed them, never as root: a skill written as root into a home would be a root-owned
 //! file in a user's agent tree, and under `sudo` `HOME` may still name the user. So they refuse uid 0 and any
@@ -8,6 +9,7 @@
 //! follows a symlink at a file it would write, and leaves every other file in those directories alone. It makes no
 //! folder for a tool that is not there (`~/.claude`, `~/.codex`).
 
+use crate::agent_mcp::{self, claude_dirs, Did};
 use crate::agent_note::{self, Step};
 use bold_proto::envelope::Envelope;
 use bold_proto::json::{self, arr, obj, s, Value};
@@ -17,7 +19,26 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// The skill directories under `$HOME`, relative.
-pub const TARGETS: [&str; 2] = [".claude/skills/boldos", ".agents/skills/boldos"];
+fn targets(home: &Path) -> Vec<String> {
+    let mut v: Vec<String> = claude_dirs(home)
+        .iter()
+        .map(|d| format!("{d}/skills/boldos"))
+        .collect();
+    v.push(".agents/skills/boldos".to_string());
+    v
+}
+
+/// The instructions files of the tools that are there.
+fn notes(home: &Path) -> Vec<PathBuf> {
+    let codex = [".codex".to_string()];
+    let codex = codex.iter().filter(|d| home.join(d).is_dir());
+    let claude = claude_dirs(home);
+    let claude = claude.iter().map(|d| home.join(d).join("CLAUDE.md"));
+    claude
+        .chain(codex.map(|d| home.join(d).join("AGENTS.md")))
+        .collect()
+}
+
 /// Beside the skill: `<sha256>  <file>` for each file as it was written. The text changes with each release, and a
 /// remove by a later release must still know it as ours.
 const RECEIPT: &str = ".installed";
@@ -91,10 +112,11 @@ pub fn install(home: &Path, files: &[(&str, &str)]) -> Result<Installed, String>
     }
     let mut report = Installed::default();
     let mut steps = Vec::new();
-    for (tool, dir, file) in agent_note::TOOLS {
-        if home.join(dir).is_dir() {
-            steps.push(agent_note::put(home.join(dir).join(file))?);
-        } else {
+    for path in notes(home) {
+        steps.push(agent_note::put(path)?);
+    }
+    for (tool, dir) in agent_note::TOOLS {
+        if !home.join(dir).is_dir() {
             report.absent.push(tool);
         }
     }
@@ -102,10 +124,7 @@ pub fn install(home: &Path, files: &[(&str, &str)]) -> Result<Installed, String>
         .iter()
         .map(|(rel, text)| receipt_line(rel, text.as_bytes()))
         .collect();
-    for target in TARGETS {
-        if target.starts_with(".claude/") && !home.join(".claude").is_dir() {
-            continue;
-        }
+    for target in targets(home) {
         let dir = home.join(target);
         for (rel, text) in files {
             let path = dir.join(rel);
@@ -124,10 +143,58 @@ pub fn install(home: &Path, files: &[(&str, &str)]) -> Result<Installed, String>
                 report.written.push(path);
             }
             Step::Nothing(path) => report.unchanged.push(path),
+            // A link to a file that was written just now (two accounts that share one) has the block.
+            Step::ByHand(path) if matches!(agent_note::put(path.clone()), Ok(Step::Nothing(_))) => {
+                report.unchanged.push(path);
+            }
             Step::ByHand(path) => report.paste.push(path),
         }
     }
     Ok(report)
+}
+
+/// Bring what an older release installed up to this one: `boldos mcp` calls it when it starts, so the first agent session
+/// after an update of BoldOS does it, as the owner. It adds nothing new: a file changes only when it is there and its text
+/// is one that BoldOS wrote (the receipt), and a block only where one is. What fails stays as it is, for the next session.
+pub fn refresh(home: &Path, files: &[(&str, &str)]) {
+    if check_home(home).is_err() {
+        return;
+    }
+    for target in targets(home) {
+        let dir = home.join(target);
+        let Ok(Some(old)) = regular(&dir.join(RECEIPT)) else {
+            continue;
+        };
+        let old = String::from_utf8_lossy(&old).into_owned();
+        let mut now = String::new();
+        for (rel, text) in files {
+            let path = dir.join(rel);
+            let line = receipt_line(rel, text.as_bytes());
+            let known = |have: &[u8]| old.contains(&receipt_line(rel, have));
+            let ours = match regular(&path) {
+                Ok(Some(have)) => have == text.as_bytes() || known(&have),
+                // New in this release. One that the owner deleted has a line, and stays away.
+                Ok(None) => !old.lines().any(|l| l.ends_with(&format!("  {rel}"))),
+                Err(_) => false,
+            };
+            if ours && write_one(&path, text).is_ok() {
+                now += &line;
+            } else {
+                // Keep the old line: it still says which text was ours.
+                let was = old.lines().find(|l| l.ends_with(&format!("  {rel}")));
+                now += &was.map(|l| format!("{l}\n")).unwrap_or_default();
+            }
+        }
+        let _ = write_one(&dir.join(RECEIPT), &now);
+    }
+    for path in notes(home) {
+        if !agent_note::has_block(&path) {
+            continue;
+        }
+        if let Ok(Step::Write { path, text, mode }) = agent_note::put(path) {
+            let _ = write_note(&path, &text, mode);
+        }
+    }
 }
 
 fn write_note(path: &Path, text: &str, mode: u32) -> Result<(), String> {
@@ -140,7 +207,7 @@ fn write_note(path: &Path, text: &str, mode: u32) -> Result<(), String> {
 pub fn remove(home: &Path, files: &[(&str, &str)]) -> Result<Removed, String> {
     check_home(home)?;
     let mut report = Removed::default();
-    for target in TARGETS {
+    for target in targets(home) {
         let dir = home.join(target);
         let receipt = match regular(&dir.join(RECEIPT)) {
             Ok(Some(old)) => String::from_utf8_lossy(&old).into_owned(),
@@ -178,8 +245,7 @@ pub fn remove(home: &Path, files: &[(&str, &str)]) -> Result<Removed, String> {
         }
         let _ = std::fs::remove_dir(&dir);
     }
-    for (_, dir, file) in agent_note::TOOLS {
-        let path = home.join(dir).join(file);
+    for path in notes(home) {
         match agent_note::take_out(path.clone()) {
             Ok(Step::Nothing(_)) => {}
             Ok(Step::ByHand(_)) => report.left.push((
@@ -281,12 +347,23 @@ pub fn cmd(
         Some(why) => Err((ExitCode::RefusedByPolicy, why.to_string())),
         None => match std::env::var_os("HOME").map(PathBuf::from) {
             None => Err((ExitCode::Usage, "HOME is not set".to_string())),
-            Some(home) if install_it => install(&home, files)
-                .map(|r| (!r.written.is_empty(), r.data(), r.text()))
-                .map_err(|e| (ExitCode::Internal, e)),
-            Some(home) => remove(&home, files)
-                .map(|r| (!r.removed.is_empty(), r.data(), r.text()))
-                .map_err(|e| (ExitCode::Internal, e)),
+            Some(home) => {
+                let done = if install_it {
+                    install(&home, files).map(|r| (!r.written.is_empty(), r.data(), r.text()))
+                } else {
+                    remove(&home, files).map(|r| (!r.removed.is_empty(), r.data(), r.text()))
+                };
+                done.map(|(changed, mut data, text)| {
+                    let mcp = agent_mcp::put(&home, &agent_mcp::bins(&home), install_it);
+                    data.set("mcp", agent_mcp::data(&mcp));
+                    let changed = changed
+                        || mcp
+                            .iter()
+                            .any(|(_, d)| matches!(d, Did::Added | Did::Removed));
+                    (changed, data, text + &agent_mcp::text(&mcp))
+                })
+                .map_err(|e| (ExitCode::Internal, e))
+            }
         },
     };
     let mut e = Envelope::new(
@@ -349,7 +426,7 @@ mod tests {
         let r = install(&home, &FILES).unwrap();
         assert_eq!(r.written.len(), 5, "two files twice, and CLAUDE.md");
         assert!(r.unchanged.is_empty());
-        for t in TARGETS {
+        for t in targets(&home) {
             assert_eq!(
                 std::fs::read_to_string(home.join(t).join("references/a.md")).unwrap(),
                 "two\n"
@@ -404,6 +481,59 @@ mod tests {
         std::fs::remove_dir_all(home.join(".claude")).unwrap();
         assert_eq!(install(&home, &FILES).unwrap().absent.len(), 2);
         assert!(!home.join(".claude").exists());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A second account whose folder shares the skills of the first by a link, as people set it up.
+    #[test]
+    fn a_second_claude_folder_gets_the_skill_and_the_block_too() {
+        let (home, text) = with_tools("s");
+        let two = home.join(".claude-second");
+        std::fs::create_dir_all(home.join(".claude/skills")).unwrap();
+        std::fs::create_dir_all(&two).unwrap();
+        std::fs::write(two.join(".claude.json"), "{}").unwrap();
+        std::os::unix::fs::symlink(home.join(".claude/skills"), two.join("skills")).unwrap();
+        let r = install(&home, &FILES).unwrap();
+        assert_eq!(text(".claude-second/CLAUDE.md"), agent_note::BLOCK);
+        assert_eq!(text(".claude-second/skills/boldos/SKILL.md"), "one\n");
+        assert_eq!((r.written.len(), r.unchanged.len()), (7, 2), "{r:?}");
+        remove(&home, &FILES).unwrap();
+        assert_eq!(text(".claude-second/CLAUDE.md"), "");
+        // One instructions file for both: the link has the block when its file has it.
+        std::fs::remove_file(two.join("CLAUDE.md")).unwrap();
+        std::os::unix::fs::symlink(home.join(".claude/CLAUDE.md"), two.join("CLAUDE.md")).unwrap();
+        assert!(install(&home, &FILES).unwrap().paste.is_empty());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_refresh_brings_old_text_up_to_date_and_adds_nothing_the_owner_took_away() {
+        let (home, text) = with_tools("f");
+        // Nothing installed: nothing appears.
+        refresh(&home, &FILES);
+        assert!(!home.join(".claude/skills").exists() && !home.join(".claude/CLAUDE.md").exists());
+        let old = [("SKILL.md", "older\n"), ("references/a.md", "older\n")];
+        install(&home, &old).unwrap();
+        std::fs::write(home.join(".agents/skills/boldos/SKILL.md"), "my own").unwrap();
+        std::fs::remove_file(home.join(".agents/skills/boldos/references/a.md")).unwrap();
+        let block = "<!-- boldos:begin -->\nold words\n<!-- boldos:end -->\n# Mine";
+        std::fs::write(home.join(".claude/CLAUDE.md"), block).unwrap();
+        std::fs::write(home.join(".codex/AGENTS.md"), "no block").unwrap();
+        let files = [FILES[0], FILES[1], ("new.md", "three\n")];
+        for _ in 0..2 {
+            refresh(&home, &files);
+            assert_eq!(text(".claude/skills/boldos/SKILL.md"), "one\n");
+            assert_eq!(text(".claude/skills/boldos/references/a.md"), "two\n");
+            assert_eq!(text(".claude/skills/boldos/new.md"), "three\n");
+            assert_eq!(text(".agents/skills/boldos/SKILL.md"), "my own");
+            assert!(!home.join(".agents/skills/boldos/references/a.md").exists());
+            let note = format!("{}# Mine", agent_note::BLOCK);
+            assert_eq!(text(".claude/CLAUDE.md"), note);
+            assert_eq!(text(".codex/AGENTS.md"), "no block");
+        }
+        // The receipt still knows every text that is ours.
+        let r = remove(&home, &files).unwrap();
+        assert_eq!(r.left.len(), 1, "only the owner's own text: {:?}", r.left);
         let _ = std::fs::remove_dir_all(&home);
     }
 

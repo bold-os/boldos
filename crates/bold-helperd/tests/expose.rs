@@ -551,6 +551,84 @@ fn the_listener_audit_flags_a_boldos_listener_without_a_receipt() {
     );
 }
 
+/// `ports` and the info line of `verify expose`: a program that is not the app's holds the app's port. The holder is this
+/// test itself, a real process that is no row of the supervisor.
+#[test]
+fn a_strange_program_on_an_apps_port_is_named_and_never_red() {
+    let rig = Rig::new();
+    // The supervisor answers, and the app's row does not run.
+    script(
+        &rig.root.join("fake-sup"),
+        r#"echo '{"ok":true,"children":[{"id":"lanapp","state":"backoff"}]}'"#,
+    );
+    let me = std::process::id();
+    let lsof = format!("p{me}\ncnode\nLsomeone\nn127.0.0.1:12000\nn[::1]:12000\nn*:3000\n");
+    std::fs::write(rig.root.join("lsof.out"), lsof).unwrap();
+    let r = rig.call(Class::Owner, "ports", obj(vec![]));
+    assert_eq!(r.exit, ExitCode::Ok, "{:?}", r.envelope);
+    let d = r.envelope.data.unwrap();
+    let ports: Vec<Option<f64>> = d.items("listeners").map(|l| l.num_of("port")).collect();
+    assert_eq!(
+        ports,
+        [Some(3000.0), Some(12000.0)],
+        "one entry for two addresses"
+    );
+    let app = |d: &Value, id: &str| {
+        let a = d
+            .items("apps")
+            .find(|a| a.str_of("app").as_deref() == Some(id));
+        let a = a.unwrap();
+        (
+            a.str_of("state").unwrap(),
+            a.str_of("holder").unwrap_or_default(),
+        )
+    };
+    let (state, holder) = app(&d, "lanapp");
+    assert_eq!(state, "taken");
+    assert!(
+        holder.starts_with(&format!("node (pid {me}, user someone, since ")),
+        "{holder}"
+    );
+    assert_eq!(app(&d, "demo").0, "free");
+    // One port.
+    let one = rig.call(Class::Owner, "ports", obj(vec![("port", json::n(3000.0))]));
+    let one = one.envelope.data.unwrap();
+    assert_eq!(
+        (one.items("listeners").count(), one.items("apps").count()),
+        (1, 0)
+    );
+    // verify: an info line, not a red one.
+    let lines = rig.expose_lines();
+    let l = lines
+        .iter()
+        .find(|l| l.check == "port_lanapp_12000")
+        .unwrap();
+    assert!(!l.failed() && l.detail.contains("held by node"), "{l:?}");
+    // The app's own red line says why its row does not come up.
+    let apps = rig.call(Class::Owner, "verify", obj(vec![("module", s("apps"))]));
+    let row = apps
+        .envelope
+        .checks
+        .iter()
+        .find(|l| l.check == "row.lanapp");
+    let row = row.unwrap();
+    assert!(
+        row.failed() && row.detail.starts_with("port 12000 is held by node"),
+        "{row:?}"
+    );
+    // The web page does not get the list.
+    assert_ne!(
+        rig.call(Class::Web, "ports", obj(vec![])).exit,
+        ExitCode::Ok
+    );
+    // Nothing on the app's port: no line.
+    std::fs::write(rig.root.join("lsof.out"), "").unwrap();
+    assert!(!rig
+        .expose_lines()
+        .iter()
+        .any(|l| l.check.starts_with("port_")));
+}
+
 // ── expose.lan ──────────────────────────────────────────────────────────────────────────────────
 
 impl Rig {

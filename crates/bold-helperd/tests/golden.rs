@@ -989,9 +989,12 @@ fn every_verb_matches_the_golden_transcript() {
     rig.call("owner", "frobnicate", none(), false);
     rig.call("owner", "verify", a("module", "../../etc"), false);
     rig.call("root", "status", none(), false);
-    // The move of an app to its own user: refused (`lanapp` has no `pool_tested` in the catalogue). Last, so no other
-    // call's number changes.
+    // The move of an app to its own user: refused (`lanapp` has no `pool_tested` in the catalogue). At the end, so no
+    // other call's number changes.
     rig.call("root", "app.isolate", a("app", "lanapp"), true);
+    // One more CLI-local verb, here for the same reason.
+    rig.call("owner", "cover", none(), false);
+    rig.call("owner", "ports", none(), false);
 
     // Every verb of the table was called.
     let missing: Vec<&str> = bold_proto::verb::VERBS

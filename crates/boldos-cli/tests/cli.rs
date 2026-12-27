@@ -217,6 +217,18 @@ fn skill_install_writes_the_whole_skill_to_a_temp_home_and_is_idempotent() {
     let home = std::env::temp_dir().join(format!("boldos-cli-home-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(home.join(".claude")).unwrap();
+    // The first `claude` that is looked for: so the test never runs a real one.
+    std::fs::create_dir_all(home.join(".local/bin")).unwrap();
+    let claude = home.join(".local/bin/claude");
+    let entry = r#"{"mcpServers":{"boldos":{"command":"/usr/local/bin/boldos","args":["mcp"]}}}"#;
+    let fake = format!("#!/bin/sh\n[ \"$2\" = add ] && t='{entry}' || t='{{}}'\necho \"$t\" > \"$HOME/.claude.json\"\n");
+    std::fs::write(&claude, fake).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&claude, mode).unwrap();
+    let mcp = |v: &json::Value| {
+        let list = v.get("data").unwrap().items("mcp");
+        list.filter_map(|m| m.str_of("state")).collect::<Vec<_>>()
+    };
     let run = |extra: &[(&str, &str)], args: &[&str]| {
         let mut c = common::boldos_bin();
         c.args(args)
@@ -239,6 +251,7 @@ fn skill_install_writes_the_whole_skill_to_a_temp_home_and_is_idempotent() {
         .unwrap()
         .len();
     assert_eq!(written, 11, "five files in two places, and CLAUDE.md");
+    assert_eq!(mcp(&v), ["added"]);
     let printed = out(&run(&[], &["skill"]));
     for dir in [".claude/skills/boldos", ".agents/skills/boldos"] {
         assert_eq!(
@@ -257,7 +270,9 @@ fn skill_install_writes_the_whole_skill_to_a_temp_home_and_is_idempotent() {
         again.get("changed").and_then(json::Value::as_bool),
         Some(false)
     );
+    assert_eq!(mcp(&again), ["unchanged"]);
     let gone = json::parse(out(&run(&[], &["skill", "remove", "--json"])).trim()).unwrap();
+    assert_eq!(mcp(&gone), ["removed"]);
     let left = gone.get("data").unwrap().get("left").cloned();
     assert_eq!(left, Some(json::arr(vec![])));
     assert!(!home.join(".claude/skills/boldos").exists());

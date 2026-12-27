@@ -77,6 +77,7 @@ fn good_value(k: ArgKind) -> Value {
         ArgKind::Id(IdKind::Sha256) => json::s(&"ab".repeat(32)),
         ArgKind::Id(IdKind::Scope) => json::s("exposure.secret-reach"),
         ArgKind::Id(IdKind::PrefValue) => json::s("~/git:/opt/x"),
+        ArgKind::Id(IdKind::Folder) => json::s("~/build/x y"),
         ArgKind::Id(_) => json::s("ollama"),
         ArgKind::Enum(list) => json::s(list[0]),
         ArgKind::Int { min, .. } | ArgKind::Secs { min, .. } => json::n(min as f64),
@@ -244,6 +245,17 @@ fn arg_ok(kind: ArgKind, v: &Value) -> Result<(), String> {
                     Ok(())
                 } else {
                     bad("a preference value with a byte or a part that is not allowed")
+                };
+            }
+            // A place id, or a folder as text: `/…` or `~/…`, no `.` or `..` part, nothing that breaks a receipt's reader.
+            if k == IdKind::Folder && !id_shape(s) {
+                let clean = !s.chars().any(|c| c.is_control() || "\"\\".contains(c));
+                let rooted = s.starts_with('/') || s.starts_with("~/");
+                let dots = s.split('/').any(|p| p == "." || p == "..");
+                return if clean && rooted && !dots && s.len() <= 1024 {
+                    Ok(())
+                } else {
+                    bad("a folder with a byte or a part that is not allowed")
                 };
             }
             // A plugin source is `local:<id>` or `github:<owner>/<repo>`: one `/`, each part the plain id shape

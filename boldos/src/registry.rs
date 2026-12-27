@@ -158,6 +158,16 @@ pub struct Row {
     pub cred: Option<(u32, u32)>,
 }
 
+impl Row {
+    /// Would `bold-sup run` start the same process for `other`: the command, its environment, folder, user and TCC claim, server
+    /// or timer (`finish` reads that), and whether a ready probe runs beside it (`notification-fd` waits for it)? A changed
+    /// limit, schedule, tier or probe command is no reason to keep a service down.
+    pub fn same_process(&self, other: &Row) -> bool {
+        let how = |r: &Row| (r.cred, r.disclaim, r.is_timer(), r.ready.is_some());
+        (&self.run, &self.env, &self.cwd, how(self)) == (&other.run, &other.env, &other.cwd, how(other))
+    }
+}
+
 pub const DEFAULT_STOP_GRACE_S: f64 = 30.0;
 
 /// `user` and `group`: the uid and gid the row runs as (`docs/parts/supervisor.md`, "Where it runs, and as whom").
@@ -441,6 +451,24 @@ pub fn output_within(c: std::process::Command, limit: std::time::Duration) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_process_is_about_how_a_row_starts() {
+        let row = |more: &str| {
+            let doc = format!(r#"{{"format":1,"rows":[{{"id":"a","tree":"bold","kind":"server","tier":"useful","managed":"sup","expect":"up","run":["x"]{more}}}]}}"#);
+            Registry::parse(&doc).unwrap().get("a").unwrap().clone()
+        };
+        let old = row("");
+        for other in [r#","disclaim":true"#, r#","env":{"A":"1"}"#, r#","cwd":"/tmp""#, r#","user":901,"group":901"#, r#","ready":{"port":80}"#] {
+            assert!(!old.same_process(&row(other)), "{other}");
+        }
+        let mut timer = old.clone();
+        timer.kind = "timer".into();
+        assert!(!old.same_process(&timer));
+        // Negative controls: these do not change how it starts.
+        assert!(old.same_process(&row(r#","stopGraceS":5"#)));
+        assert!(row(r#","ready":{"port":80}"#).same_process(&row(r#","ready":{"port":81}"#)));
+    }
 
     fn sup() -> Row {
         let mut r = Row::test("wx", "timer", "useful");

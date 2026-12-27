@@ -74,6 +74,30 @@ pub fn open_journals(cfg: &Config) -> Vec<PathBuf> {
     out
 }
 
+/// Delete the half-written files that a killed helperd left in `<state>/apps` (`fsx::tmp_beside`: `<stem>.tmp-<pid>-<n>`).
+/// A write of this process has its own pid in the name and stays. Called at start, when no other helperd writes there.
+pub(crate) fn drop_leftovers(cfg: &Config) {
+    let own = std::process::id().to_string();
+    let left = |name: &str| {
+        let Some((_, tail)) = name.rsplit_once(".tmp-") else {
+            return false;
+        };
+        let digits = |x: &str| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit());
+        tail.split_once('-')
+            .is_some_and(|(pid, n)| digits(pid) && digits(n) && pid != own)
+    };
+    for e in fs::read_dir(cfg.state.join("apps"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        // `file_type` does not follow a link.
+        if left(&e.file_name().to_string_lossy()) && e.file_type().is_ok_and(|t| t.is_file()) {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+}
+
 /// The change an open journal is of, in words: "install", "upgrade", "sandbox refresh", or "move to its own user" (`appmove`).
 pub(crate) fn change_of(doc: &Value) -> &'static str {
     match doc.str_of("kind").as_deref() {
@@ -165,3 +189,39 @@ pub(crate) fn test_die(cfg: &Config, id: &str, point: &str) {
 
 /// The payload of a test's simulated crash (`test_die`).
 pub const TEST_CRASH: &str = "boldos-test-crash";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A VM killed during an upgrade kept `ollama.upgrade-open.tmp-<pid>-<n>` for ever (2026-12-24).
+    #[test]
+    fn a_start_deletes_the_half_written_files_of_a_killed_helperd_and_nothing_else() {
+        let root = std::env::temp_dir().join(format!("bhleft{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let cfg = Config::under(&root, std::path::Path::new("/nonexistent"));
+        let apps = cfg.state.join("apps");
+        fs::create_dir_all(apps.join("dir.tmp-1-0")).unwrap();
+        // The names that the writer itself makes: one of a dead process, one of this one.
+        let mine = bold_proto::fsx::tmp_beside(&journal_path(&cfg, "ollama"));
+        let mine = mine.file_name().unwrap().to_str().unwrap().to_string();
+        let dead = mine.replace(&format!("tmp-{}-", std::process::id()), "tmp-1-");
+        assert_ne!(mine, dead);
+        let keep = [
+            mine.as_str(),
+            "ollama.upgrade-open.json",
+            "ollama.bad-versions",
+            "x.tmp-1",
+            "x.tmp-1-a",
+        ];
+        for f in keep.iter().chain([&dead.as_str()]) {
+            fs::write(apps.join(f), "x").unwrap();
+        }
+        drop_leftovers(&cfg);
+        assert!(!apps.join(&dead).exists(), "{dead}");
+        for f in keep.iter().chain([&"dir.tmp-1-0"]) {
+            assert!(apps.join(f).exists(), "{f}");
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+}

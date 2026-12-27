@@ -836,7 +836,8 @@ fn steps(
     } else {
         fragment_rows(cfg, id).unwrap_or_else(|| appfiles::row_ids(app))
     };
-    let old_agent = applines::has_agent(cfg, app) || appagent::plist_path(cfg, id).exists();
+    let old_agent =
+        crate::pkgsession::has_agent(cfg, app) || appagent::plist_path(cfg, id).exists();
     // What a person stopped (`svc.stop`) stays stopped, in the new version and after a rollback. Read before the first
     // stop, because a stop by this upgrade reads the same.
     let children = apptree::children_with(cfg, Budget::Long).ok_or_else(|| {

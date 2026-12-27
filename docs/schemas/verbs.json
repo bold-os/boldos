@@ -15,6 +15,7 @@
   "battery",
   "cpu",
   "device",
+  "cover",
   "tcc",
   "tokens",
   "approval",
@@ -81,6 +82,7 @@
   "spotlight.exclude",
   "spotlight.include",
   "room",
+  "ports",
   "plugin",
   "plugin.record",
   "plugin.forget",
@@ -481,6 +483,18 @@
   },
   {
    "name": "device",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": true,
+   "args": []
+  },
+  {
+   "name": "cover",
    "tier": 0,
    "mcp": "read",
    "surfaces": [
@@ -2039,7 +2053,7 @@
      "required": true,
      "type": {
       "kind": "id",
-      "of": "place"
+      "of": "folder"
      }
     },
     {
@@ -2067,7 +2081,7 @@
      "required": true,
      "type": {
       "kind": "id",
-      "of": "place"
+      "of": "folder"
      }
     },
     {
@@ -2090,6 +2104,28 @@
    "person_only": false,
    "cli_local": false,
    "args": []
+  },
+  {
+   "name": "ports",
+   "tier": 0,
+   "mcp": "read",
+   "surfaces": [
+    "cli",
+    "mcp"
+   ],
+   "person_only": false,
+   "cli_local": false,
+   "args": [
+    {
+     "name": "port",
+     "required": false,
+     "type": {
+      "kind": "int",
+      "min": 1,
+      "max": 65535
+     }
+    }
+   ]
   },
   {
    "name": "plugin",

@@ -28,6 +28,7 @@ use crate::apptree;
 use crate::appundo;
 use crate::deadman::{self, Claim};
 use crate::exec::{self, Outcome};
+use crate::listeners::{is_loopback, listeners, Listener};
 use crate::store::{self, ni};
 use crate::tree::Budget;
 use crate::{Config, Ctx};
@@ -43,7 +44,6 @@ use std::time::Duration;
 /// `arm.json` `kind` of an expose guard.
 pub const KIND: &str = "expose";
 const TS_TIMEOUT: Duration = Duration::from_secs(30);
-const LSOF_TIMEOUT: Duration = Duration::from_secs(20);
 const IPCONFIG_TIMEOUT: Duration = Duration::from_secs(10);
 /// The interfaces `expose.lan` asks for an address, in order: the built-in port first.
 const LAN_IFACES: [&str; 2] = ["en0", "en1"];
@@ -1112,51 +1112,6 @@ pub fn recover(ctx: &Ctx) {
 
 // ── verify lines ────────────────────────────────────────────────────────────────────────────────
 
-/// One process's listener, from `lsof -F pcLn`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Listener {
-    pub cmd: String,
-    pub user: String,
-    pub host: String,
-    pub port: u16,
-}
-
-/// Parse `lsof -b -w -nP -iTCP -sTCP:LISTEN -F pcLn`: a `p` line starts a process, `c` and `L` name it, each `n`
-/// line is one listener (`127.0.0.1:8480`, `*:80`, `[::1]:80`).
-pub fn parse_lsof(text: &str) -> Vec<Listener> {
-    let (mut cmd, mut user) = (String::new(), String::new());
-    let mut v = Vec::new();
-    for line in text.lines() {
-        let (tag, rest) = line.split_at(line.chars().next().map_or(0, char::len_utf8));
-        match tag {
-            "p" => {
-                cmd.clear();
-                user.clear();
-            }
-            "c" => cmd = rest.to_string(),
-            "L" => user = rest.to_string(),
-            "n" => {
-                if let Some((host, port)) = rest.rsplit_once(':') {
-                    if let Ok(port) = port.parse::<u16>() {
-                        v.push(Listener {
-                            cmd: cmd.clone(),
-                            user: user.clone(),
-                            host: host.to_string(),
-                            port,
-                        });
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    v
-}
-
-pub fn is_loopback(host: &str) -> bool {
-    host.starts_with("127.") || host == "[::1]" || host == "localhost"
-}
-
 /// A listener that is BoldOS's: a role user, a `bold*` command, or a port of an installed app.
 pub fn is_boldos(l: &Listener, app_ports: &[u16]) -> bool {
     ROLE_USERS.contains(&l.user.as_str())
@@ -1209,21 +1164,8 @@ pub fn verify_lines(cfg: &Config) -> Vec<VerifyLine> {
     let mut out = Vec::new();
     let recs = receipts(cfg);
     let bin = tailscale_bin(cfg);
-    let probe = (!cfg.lsof.as_os_str().is_empty()).then(|| {
-        // `-b`: no stat/lstat/readlink, so a hung network mount cannot hang verify (survival scenario 10); `-w`:
-        // no warning for what `-b` skips. `-n -P`: no DNS or port-name lookups.
-        exec::run(
-            &cfg.lsof,
-            &["-b", "-w", "-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcLn"],
-            &cfg.state,
-            LSOF_TIMEOUT,
-        )
-    });
-    // lsof exits 1 when it finds nothing; only a failure to run, or a part of the list, is a problem.
-    let ran = probe
-        .as_ref()
-        .filter(|o| o.spawn_error.is_none() && !o.timed_out && !o.cut());
-    let ls = ran.map(|o| parse_lsof(&o.stdout));
+    let probe = listeners(cfg);
+    let ls = probe.as_ref().and_then(|r| r.as_ref().ok());
     for (id, rec) in &recs {
         let port = rec.get("port").and_then(Value::as_i64).unwrap_or(0);
         if rec.str_of("mode").as_deref() == Some("lan") {
@@ -1236,7 +1178,7 @@ pub fn verify_lines(cfg: &Config) -> Vec<VerifyLine> {
                 continue;
             };
             let want = format!("listening on {host}");
-            let (got, ok, detail) = match &ls {
+            let (got, ok, detail) = match ls {
                 None => (
                     "unreadable".to_string(),
                     false,
@@ -1280,12 +1222,13 @@ pub fn verify_lines(cfg: &Config) -> Vec<VerifyLine> {
         };
         out.push(line(&check, "serving", &got, ok, &detail));
     }
-    let Some(o) = probe else {
-        return out;
-    };
-    let Some(ls) = ls else {
-        out.push(line("listeners", "audited", "not run", false, &o.why()));
-        return out;
+    let ls = match &probe {
+        None => return out,
+        Some(Ok(ls)) => ls,
+        Some(Err(why)) => {
+            out.push(line("listeners", "audited", "not run", false, why));
+            return out;
+        }
     };
     let installed = appfiles::installed_ids(cfg);
     let app_ports: Vec<u16> = applookup::load(cfg)
@@ -1312,7 +1255,7 @@ pub fn verify_lines(cfg: &Config) -> Vec<VerifyLine> {
         .filter(|(_, r)| r.str_of("mode").as_deref() == Some("lan"))
         .filter_map(|(_, r)| Some((port_of(r, "port")?, r.str_of("host")?)))
         .collect();
-    let bad = unexpected(&ls, &app_ports, &receipted, &lan);
+    let bad = unexpected(ls, &app_ports, &receipted, &lan);
     if bad.is_empty() {
         out.push(line(
             "listeners",
@@ -1330,16 +1273,17 @@ pub fn verify_lines(cfg: &Config) -> Vec<VerifyLine> {
             "a BoldOS listener is on a non-loopback address with no expose receipt",
         ));
     }
-    let strangers = dashboard_strangers(&ls);
+    let strangers = dashboard_strangers(ls);
     if !strangers.is_empty() {
         out.push(line(
             "dashboard_port",
             "only bold-web",
             &names(&strangers),
             false,
-            "another program listens at the dashboard's port: type no passphrase there, find it with lsof -nP -iTCP:8480",
+            "another program listens at the dashboard's port: type no passphrase there, find it with boldos ports 8480",
         ));
     }
+    out.extend(crate::ports::verify_lines(cfg, ls));
     out
 }
 
@@ -1366,6 +1310,7 @@ fn lan_state(ls: &[Listener], host: &str, port: i64) -> (String, bool, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::listeners::parse_lsof;
 
     /// Privilege review P1 (2026-12-14): helperd ran the first Tailscale CLI it found as root, from paths the owner can
     /// write (`/opt/homebrew/bin`, `/Applications`). Root only for a root-only chain; else the owner; else not at all.
@@ -1426,6 +1371,7 @@ mod tests {
         // A port that no installed app owns and no role user holds is not BoldOS's either.
         let other = [Listener {
             cmd: "tailscaled".into(),
+            pid: 1,
             user: "root".into(),
             host: "100.64.0.1".into(),
             port: 9999,

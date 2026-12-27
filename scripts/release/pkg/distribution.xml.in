@@ -5,7 +5,7 @@
   <conclusion file="conclusion.html" mime-type="text/html"/>
   <background file="background.png" mime-type="image/png" alignment="bottomleft" scaling="none"/>
   <background-darkAqua file="background-dark.png" mime-type="image/png" alignment="bottomleft" scaling="none"/>
-  <options customize="never" require-scripts="true" hostArchitectures="arm64"/>
+  <options customize="never" require-scripts="true" hostArchitectures="@PKG_ARCH@"/>
   <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
   <volume-check script="volumeCheck()">
     <allowed-os-versions>
@@ -18,7 +18,7 @@
       if (system.compareVersions(system.version.ProductVersion, '@MIN_MACOS@.0') &lt; 0) {
         my.result.type = 'Fatal';
         my.result.title = 'macOS @MIN_MACOS@ or later is required';
-        my.result.message = 'BoldOS needs macOS @MIN_MACOS@ or later on a Mac with Apple silicon.';
+        my.result.message = 'BoldOS needs macOS @MIN_MACOS@ or later on a Mac with @MAC_KIND@.';
         return false;
       }
       return true;

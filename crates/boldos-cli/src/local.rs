@@ -2,7 +2,7 @@
 //! socket as the caller, so helperd is not asked for the answer.
 
 use crate::helper::Helper;
-use crate::{battery, cpu, device, energy, energy_apps, reader, secret, tcc, tokens};
+use crate::{battery, cover, cpu, device, energy, energy_apps, reader, secret, tcc, tokens};
 use bold_proto::envelope::Response;
 use bold_proto::json::Value;
 use bold_proto::time::{now_ms, now_s};
@@ -26,6 +26,7 @@ pub fn answer(v: &Verb, args: &Value, helper: &dyn Helper) -> Option<Result<Resp
         }
         // These two set their own exit code: `device` is 6 when its daemon does not run.
         "device" => return Some(Ok(device::read())),
+        "cover" => return Some(Ok(cover::read())),
         // It reads the owner's own files. It reports and never offers a move.
         "secret.scan" => return Some(Ok(secret::mcp_scan(args))),
         _ => return None,

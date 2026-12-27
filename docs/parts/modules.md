@@ -331,6 +331,8 @@ Rules that hold for these modules:
   | `sharing` | always info, whatever is on | Each sharing service is the owner's choice. |
   | `managed_by_profile` | always info | A fact: BoldOS does not fight a profile. |
   | `security_updates` | `off` (a check, security responses or XProtect data turned off): info | Updates set to manual are an owner's choice. The detail names each key that is off. Automatic macOS installs are named as the owner's choice, never rated. |
+  | `macos_patches` | `missing`: low | Only on a Mac with OpenCore Legacy Patcher (its version is in NVRAM). A macOS update removes the root patches, and only a person can put them back. |
+  | `patched_mac_updates` | `on` (or not set): low | Only on such a Mac: a macOS update that installs by itself can stop it from starting. BoldOS never downloads or installs macOS, on any Mac (`tests/no-macos-update.sh`). |
   | `update_check` | more than 30 days since the last successful check: low | Not a setting; it can mean the Mac cannot reach Apple. The date is cached; nothing goes to the network. |
   | `updates_pending` | always info | The cached count can hold betas and app updates. |
   | `airdrop` | `everyone`: info | Only devices close by can offer files, and an offer must be accepted. |

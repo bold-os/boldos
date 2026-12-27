@@ -332,7 +332,7 @@ fn steps(
     let cfg = &ctx.cfg;
     let id = app.id.as_str();
     let dirs = pkgsession::dirs_of(rc);
-    let agent = applines::has_agent(cfg, app) || appagent::plist_path(cfg, id).exists();
+    let agent = crate::pkgsession::has_agent(cfg, app) || appagent::plist_path(cfg, id).exists();
     let main = fragment_in(cfg, id, Tree::Main);
     let old = store::read_json(&main)
         .ok_or_else(|| conflict("registry", "the app has no fragment in the main tree"))?;

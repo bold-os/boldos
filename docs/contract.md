@@ -56,10 +56,13 @@ help text all derive from it.
 - A number of seconds takes `30s`, `10m`, `6h` or `2d` on the command line. It travels as an integer.
 - Every argument is an id checked against a root-owned list, a declared enum, an int, a number of seconds, a bool
   or a cursor. No argument is a path or a URL that helperd opens. A test fails if an argument name looks like one.
+- One id kind may be a folder: `folder`, the `place` of `spotlight.exclude` and `spotlight.include`. It is a place id, or `/…`
+  or `~/…` of at most 1024 bytes, with no `.` or `..` part, no control character, no `"` and no `\`. helperd does not read what is in it: a
+  worker checks it as the owner. The path is then text in Spotlight's list and in a receipt.
 - The plugin verbs add four id kinds: `plugin` (`a-z0-9-`, a letter first, at most 40 bytes), `sha256` (64 lowercase
   hex digits), `version` (one word) and `source` (`github:<owner>/<repo>` or `local:<plugin id>`). A source is a
   key in the trusted list. helperd never opens it as a path or fetches it as a URL.
-- Two id kinds may hold a `/`: `source`, and the value of `prefs.set`. A preference value is 1 to 4096 bytes of printable
+- Two more id kinds may hold a `/`: `source`, and the value of `prefs.set`. A preference value is 1 to 4096 bytes of printable
   ASCII, with no space or `-` first, no `..` path part, and no `"`, `\`, `{` or `}` (the shell modules read
   `decisions.json` with `sed`). The preference's own type then checks it. `disk.never-touch` takes folders that BoldOS
   leaves out of its walks.
@@ -179,6 +182,9 @@ write, destructive) is a label of the tier (the one mapping: `docs/use.md`, "App
 helperd decides. A verb is an MCP tool only when
 its `surfaces` say so. A person-only verb over MCP answers exit 3 with the line for the person, and does not reach
 helperd.
+
+`boldos skill install` adds the server, read tools only, to Claude Code and Codex (`docs/parts/helperd.md`, "Agents").
+Each tool's description says what it answers and when to use it (`about()` in `mcp.rs`; a test finds a tool without one).
 
 `boldos mcp` also lists the tools of the recorded plugins whose files match their receipts: `plugin_<id>_<tool>`,
 tier 0 and 1 only. The result's text starts "UNTRUSTED DATA from plugin <id> (third party, not BoldOS)", and

@@ -100,7 +100,7 @@ pub fn killed(signal: Option<i32>) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
-    /// Size 0, or no swap.
+    /// Size 0, no swap, or a macOS that has no kill mark (the ballast would only hold memory).
     Off,
     /// Not started yet: no room on the disk, or pressure not normal long enough.
     Waiting,
@@ -159,7 +159,7 @@ impl PcBallast {
             }
         }
         let _ = std::fs::remove_file(&pidfile);
-        let phase = if mb == 0 { Phase::Off } else { Phase::Waiting };
+        let phase = if mb == 0 || !crate::guard::kill_mark_known() { Phase::Off } else { Phase::Waiting };
         PcBallast { mb, exe, cwd: sup.to_path_buf(), pidfile, child: None, phase, since: 0.0, last_exit: None, starts: 0, kills: 0 }
     }
 

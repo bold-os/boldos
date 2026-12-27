@@ -912,6 +912,7 @@ fn route(
         }
         // R1.8 admission.
         "room" => crate::admit::show(ctx).into(),
+        "ports" => crate::ports::show(ctx, req.args.get("port").and_then(Value::as_i64)).into(),
         // Plugins (`plugins.rs`): the receipts and the trusted sources, under one lock.
         "plugin" => crate::plugins::show(ctx, req.args.str_of("plugin")).into(),
         "plugin.record" => job(ctx, verb.name, Scope::App(crate::plugins::LOCK), |t| {

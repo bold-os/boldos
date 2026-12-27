@@ -233,12 +233,8 @@ fn unhold(cfg: &Config, id: &str, v: &str) -> std::io::Result<()> {
 fn write_held(cfg: &Config, id: &str, list: &[String]) -> std::io::Result<()> {
     let path = held_path(cfg, id);
     std::fs::create_dir_all(path.parent().expect("under apps/"))?;
-    let tmp = path.with_extension("bad-versions.tmp");
-    let mut text = list.join("\n");
-    text.push('\n');
-    std::fs::write(&tmp, text)?;
-    std::fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o644))?;
-    std::fs::rename(&tmp, &path)
+    // Synced, and from the disk reserve when the disk is full: a power cut never leaves an empty list.
+    crate::store::write_text(&path, &(list.join("\n") + "\n"), 0o644)
 }
 
 /// Does a failed `app.upgrade` answer hold its version? Only when the new pin's bytes arrived and a later step failed

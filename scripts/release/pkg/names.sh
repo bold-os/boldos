@@ -37,5 +37,9 @@ POOL_PREFIX=_boldapp
 
 # The install floors. preinstall refuses below them; build-pkg writes them into the Installer's distribution.xml, the
 # Welcome pane and BoldOS.app's Info.plist (their @MIN_MACOS@ and @MIN_FREE_GIB@).
+# This file is the Apple silicon package's. For the Intel package (BOLD_ARCH=x86_64) build-pkg writes a copy with
+# PKG_ARCH=x86_64 and MIN_MACOS_MAJOR=$MIN_MACOS_MAJOR_INTEL, and that copy ships (docs/parts/intel.md).
+PKG_ARCH=arm64
 MIN_MACOS_MAJOR=26
+MIN_MACOS_MAJOR_INTEL=12
 MIN_FREE_GIB=15

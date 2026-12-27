@@ -149,6 +149,20 @@ else
   emit_fact $M managed_by_profile unknown info "$md_why" "MDM: $mdm; configuration profiles: $np (profiles list needs root)"
 fi
 
+# --- a Mac kept on a newer macOS by OpenCore Legacy Patcher -----------------------------------------------------
+# OCLP names its version in NVRAM (OCLP-Version), and leaves a file on the system volume when it has put its root patches
+# there (graphics, Wi-Fi). A macOS update writes a new system volume, so the file and the patches are gone then. No line on
+# any other Mac. BoldOS never downloads or installs macOS, on any Mac (tests/no-macos-update.sh).
+oclp=$(nvram 4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:OCLP-Version 2>/dev/null | cut -f2 | tr -cd '0-9A-Za-z.-' | cut -c1-20)
+if [ -n "$oclp" ]; then
+  oc_why="This Mac runs a newer macOS than Apple allows on it, with OpenCore Legacy Patcher. Each macOS update removes the patches."
+  if [ -f "$(rootfs)/System/Library/CoreServices/OpenCore-Legacy-Patcher.plist" ]; then
+    emit_fact $M macos_patches "in place" info "$oc_why" "OpenCore Legacy Patcher $oclp"
+  else
+    emit_fact $M macos_patches missing low "$oc_why" "The patches for graphics and Wi-Fi are not in this macOS: a macOS update removed them, or they were never installed. Open OpenCore Legacy Patcher, choose Post-Install Root Patch, then restart. BoldOS itself runs without them"
+  fi
+fi
+
 # --- automatic security data and responses ----------------------------------------------------------------------
 # A configuration profile's value wins over the local one, so the managed file is read first. An absent key is
 # Apple's default, which is on.
@@ -169,6 +183,15 @@ if [ -n "$off_keys" ]; then
   emit_fact $M security_updates off info "$su_why" "off in com.apple.SoftwareUpdate: $off_keys. To change: Install Security Responses and system files, in System Settings > General > Software Update > Automatic Updates. $os_note"
 else
   emit_fact $M security_updates on info "$su_why" "com.apple.SoftwareUpdate (absent keys mean on). $os_note"
+fi
+
+if [ -n "$oclp" ]; then
+  # An absent key: macOS decides, so it is said too. BoldOS does not turn the switch itself.
+  if [ "$os_auto" = off ]; then
+    emit_fact $M patched_mac_updates off info "$oc_why" "macOS does not install its updates by itself"
+  else
+    emit_fact $M patched_mac_updates on low "$oc_why" "macOS may install an update by itself, and this Mac can then stop starting. Turn off Install macOS updates, in System Settings > General > Software Update > Automatic Updates"
+  fi
 fi
 
 # The last successful check for updates, from the cached date (offline, no network call).

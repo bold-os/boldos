@@ -601,14 +601,22 @@ the rule that allowed the delete. When the worker ends with no answer, each plac
 says that some places may already be gone. The answer also gives the free space that the volume gained. A local snapshot can
 hold deleted blocks for a while, so that number can be lower than the sizes.
 
-### Spotlight: `boldos spotlight exclude|include <place> [--dry-run]`
+### Spotlight: `boldos spotlight exclude|include <place|folder> [--dry-run]`
 
 The list is the one System Settings shows under Spotlight, "Search Privacy". It is one list for the whole Mac.
 helperd changes it only through `/Library/BoldOS/bin/bold-mdexclude`, as root, with a fixed argv, no shell and a
 timeout. That program calls the private CoreServices functions that System Settings calls (`_MDCopyExclusionList`,
 `_MDSetExclusion`). It is built from `vendor/mdexclude` (MIT, from mattt/mdexclude; `VENDOR.md` there). It needs no
-Full Disk Access. The path comes from a place id of the disk report. It must be inside the home folder. It is stored
-in the firmlinked form (`/Users/...`), the form Spotlight stores.
+Full Disk Access. It takes a place id of the disk report, or a folder: `~/...` or `/...`. It must be inside the home
+folder. It is stored in the firmlinked form (`/Users/...`), the form Spotlight stores.
+
+A folder is checked by the worker, as the owner (`disk::own_folder`). It is refused, with nothing changed, when it:
+
+- is not a folder, or is not its own real path (a link on the way, another case of the letters);
+- is the home folder, or is not inside it, or is on another volume;
+- is a standard folder of macOS (`~/Documents`, `~/Library` and the others in `disk::STANDARD`), all of iCloud Drive, or a
+  whole drive in `~/Library/CloudStorage`. A folder inside one of them is allowed;
+- is under `disk.never-touch`, or holds such a path.
 
 - `exclude` writes a receipt first, then adds the path. `bold-mdexclude` reads the list back after 0, 0.5, 1 and 2
   s, sends the change once more, and reads again. Then helperd reads the list once more. If the path is not in it,
@@ -616,12 +624,16 @@ in the firmlinked form (`/Users/...`), the form Spotlight stores.
   The receipt stays too when helperd cannot read the list, whatever the program reported; the verb then fails.
   A path that was in the list before gets no receipt.
 - `include` removes only a path that has a BoldOS receipt, reads the list back, then removes the receipt. So it
-  never removes the owner's own exclusion. The folder may be gone.
+  never removes the owner's own exclusion. The folder may be gone; then name it by its path, because a place id of a
+  folder that is gone is not in the report. A place id and a path of the same folder undo each other: there is one receipt
+  for a path. An app's own exclusion is not removed here; the app's remove does it.
 - A dry run says whether the list would change.
 - **Uninstall removes them.** `sudo boldos uninstall` (plain and `--purge`) removes each path that a receipt names,
   before it deletes `bold-mdexclude`, and reads the list back. An entry with no receipt stays. `--keep-settings`
   keeps them. A removal that fails is reported, the uninstall goes on, and the owner removes the entry in System
   Settings > Spotlight > Search Privacy (`docs/parts/pkg.md`, "Spotlight exclusions").
+- Spotlight keeps the bytes of a path: a name with an accent came back in the form that was sent, composed or decomposed
+  (macOS 27.3 in a VM, 2026-12-26). So helperd compares paths byte by byte.
 - `_MDSetExclusion` gives no useful answer: it answered false on every call, also on success. Only the read-back
   counts.
 - **Refusals.** Both verbs answer exit 4 (`refused_by_policy`) and change nothing when `bold-mdexclude` is not
@@ -668,7 +680,8 @@ when that does not show it, `tmutil addexclusion` runs. `tmutil removeexclusion`
   `<state>/disk/rubrics/rev-<n>.json`.
 - `<state>/disk/outcomes.jsonl`: the regrets, append only.
 - `<state>/disk/auto.json`: the pass's state (when each band last ran, the wait, the last 24 hours, the last pass).
-- `<state>/receipts/spotlight-<place>.json`: one receipt for each exclusion that BoldOS added. A package app's data dir
+- `<state>/receipts/spotlight-<place>.json`, or `spotlight-folder-<16 hex>.json` for a folder named by its path (the start of
+  the path's SHA-256): one receipt for each exclusion that BoldOS added. A package app's data dir
   that its manifest asks to keep out (`needs.backup_exclude`, `docs/parts/apps.md`) has the receipt
   `spotlight-app-<id>-<dir>.json`, so the uninstall removes it too. Its Time Machine exclusion is made as root,
   with no `tm-` receipt: `app remove` takes it back.

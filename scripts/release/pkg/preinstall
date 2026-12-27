@@ -14,8 +14,13 @@ if [ -z "$DR" ] && [ "${3:-/}" != "/" ]; then die 1 "refused: the target volume 
 fail=0
 refuse() { echo "boldos-pkg: refused: $1" >&2; fail=1; }
 
-# 1. Apple silicon and the macOS floor.
-[ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ] || refuse "this Mac is not Apple silicon"
+# 1. The kind of Mac this package is for, and the macOS floor. The sysctl answers 1 under Rosetta too.
+cpu=x86_64; [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ] && cpu=arm64
+case "$PKG_ARCH/$cpu" in
+  arm64/arm64|x86_64/x86_64) ;;
+  arm64/*) refuse "this Mac is not Apple silicon, and this package is for Apple silicon" ;;
+  *) refuse "this package is for Macs with an Intel processor. Take the BoldOS package for Apple silicon" ;;
+esac
 os=$(sw_vers -productVersion 2>/dev/null || echo 0)
 major=${os%%.*}
 case "$major" in ''|*[!0-9]*) major=0 ;; esac
@@ -97,8 +102,8 @@ mkdir -p "$AS"
 if [ ! -f "$AS/pre-install.json" ]; then
   ms=$(now_ms)
   upgrade=false; is_complete_install && upgrade=true
-  printf '{"v":1,"ts":"%s","macos":"%s","arch":"arm64","free_kb":%s,"owner":"%s","upgrade":%s,"previous_version":"%s"}\n' \
-    "$(ts_of_ms "$ms")" "$(jesc "$os")" "$free_kb" "$(jesc "$owner")" "$upgrade" "$(jesc "$(installed_version || true)")" \
+  printf '{"v":1,"ts":"%s","macos":"%s","arch":"%s","free_kb":%s,"owner":"%s","upgrade":%s,"previous_version":"%s"}\n' \
+    "$(ts_of_ms "$ms")" "$(jesc "$os")" "$cpu" "$free_kb" "$(jesc "$owner")" "$upgrade" "$(jesc "$(installed_version || true)")" \
     | write_file "$AS/pre-install.json" 0644
 fi
 ev info "preinstall: checks passed" "{\"step\":\"preinstall\",\"state\":\"ok\",\"macos\":\"$(jesc "$os")\"}"

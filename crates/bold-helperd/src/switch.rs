@@ -1760,6 +1760,20 @@ pub fn commit_gate() -> std::sync::MutexGuard<'static, ()> {
     GATE.lock().unwrap_or_else(|p| p.into_inner())
 }
 
+/// The longest soak of a rollback that a person asked for. The full soak guards a Mac against a release it never ran;
+/// this one goes back to the release that ran here before, so it gets the time of an app's upgrade.
+const BACK_SOAK: Duration = Duration::from_secs(120);
+
+/// A release that failed here once (`bad-versions`) gets the full soak also then.
+fn soak_of(cfg: &Config, mode: Mode, to: Option<Version>) -> Duration {
+    match mode {
+        Mode::Rollback if !to.is_some_and(|v| bad_versions(cfg).contains(&v)) => {
+            cfg.update_soak.min(BACK_SOAK)
+        }
+        _ => cfg.update_soak,
+    }
+}
+
 /// The file `update.rollback` writes to stop a soak.
 pub fn abort_path(cfg: &Config) -> PathBuf {
     dir(cfg).join("abort")
@@ -1858,7 +1872,9 @@ pub fn resume(ctx: &Ctx, host: &dyn Host) -> Option<End> {
                 let _ = set_deadline(
                     cfg,
                     &o.txn,
-                    cfg.update_soak + cfg.update_health + cfg.update_return,
+                    soak_of(cfg, o.mode, Version::parse(&o.to))
+                        + cfg.update_health
+                        + cfg.update_return,
                 );
                 jot(ctx, &mut j, &mut o, "health-1", "ok", found.json());
             }
@@ -1871,9 +1887,9 @@ pub fn resume(ctx: &Ctx, host: &dyn Host) -> Option<End> {
             }
         }
     }
-    let until = o
-        .soak_until()
-        .unwrap_or_else(|| now_ms() + cfg.update_soak.as_millis() as i64);
+    let until = o.soak_until().unwrap_or_else(|| {
+        now_ms() + soak_of(cfg, o.mode, Version::parse(&o.to)).as_millis() as i64
+    });
     if o.soak_until().is_none() {
         let detail = obj(vec![("until_ms", ni(until))]);
         jot(ctx, &mut j, &mut o, "soak", "begin", detail);
@@ -2975,6 +2991,19 @@ mod tests {
 
     fn line(step: &str, state: &str, detail: &str) -> String {
         format!(r#"{{"txn":"u-1","step":"{step}","state":"{state}","detail":{detail}}}"#)
+    }
+
+    #[test]
+    fn a_rollback_by_hand_soaks_two_minutes_and_an_update_ten() {
+        let dir = std::env::temp_dir().join(format!("bh-soak-{}", std::process::id()));
+        let cfg = Config::under(&dir, &dir.join("modules"));
+        let to = Version::parse("0.4.5");
+        assert_eq!(soak_of(&cfg, Mode::Update, to).as_secs(), 600);
+        assert_eq!(soak_of(&cfg, Mode::Rollback, to).as_secs(), 120);
+        std::fs::create_dir_all(anchor(&cfg)).unwrap();
+        std::fs::write(anchor(&cfg).join("bad-versions"), "0.4.5\n").unwrap();
+        assert_eq!(soak_of(&cfg, Mode::Rollback, to).as_secs(), 600);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

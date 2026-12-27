@@ -588,6 +588,7 @@ impl Daemon {
                 ("drained", Bool(self.persist.drained_at().is_some())),
                 ("drainedAt", opt_n(self.persist.drained_at())),
                 ("persistError", self.persist_err.as_deref().map_or(Value::Null, s)),
+                ("notInstalled", self.unwritten.as_deref().map_or(Value::Null, s)),
             ])),
             ("children", Arr(self.kids.keys().filter_map(|id| self.facts_view(id)).collect())),
             ("guard", self.guard_view()),
@@ -747,13 +748,20 @@ impl Daemon {
     /// Write the registry copy and each row's service dir, and take in the rows that are not kept yet. What fails
     /// stays in `unwritten`, and each tick tries it again.
     fn install_rows(&mut self) {
-        let mut failed = self.save_registry().err();
-        let copied = failed.is_none();
+        let mut failed: Vec<String> = self.save_registry().err().into_iter().collect();
+        let copied = failed.is_empty();
         for r in self.reg.mine(&self.ctx.tree) {
             let id = r.id.clone();
+            // `bold run` reads the copy: a row that only the document has would end `failed`, and a changed row would run its
+            // old command until something else restarts it. A changed service that runs is taken in as it is: if it ends by
+            // itself while the copy is old, s6 starts the old command again.
+            let runs_as_written = || match crate::run::load_row(&self.ctx, &id) {
+                Ok(old) => old.same_process(&r) || self.keeper.status(&id).is_some_and(|s| s.up()),
+                Err(_) => false,
+            };
+            let ready = copied || self.kids.contains_key(&id) || runs_as_written();
             let done = match self.kids.get_mut(&id) {
-                // `bold run` reads the copy: a row that only the document has would end `failed`.
-                None if !copied && crate::run::load_row(&self.ctx, &id).is_err() => Err("not started before registry.json is written".into()),
+                None if !ready => Err("not started before registry.json is written".into()),
                 None => self.manage(r, true),
                 Some(k) => {
                     let to_timer = r.is_timer() && !k.row.is_timer();
@@ -770,9 +778,10 @@ impl Daemon {
                 }
             };
             if let Err(e) = done {
-                failed.get_or_insert(format!("{id}: {e}"));
+                failed.push(format!("{id}: {e}"));
             }
         }
+        let failed = (!failed.is_empty()).then(|| failed.join("; "));
         if failed != self.unwritten {
             log(&failed.as_ref().map_or_else(|| "the registry copy is written and every row is installed now".to_string(), |e| format!("NOT installed: {e} (tried again each tick)")));
         }
@@ -937,15 +946,19 @@ impl Daemon {
     }
 
     /// The `after` deps that are not ready: a child of ours by `is_ready`, any other row by its probe, which gets `wait`
-    /// for its answer here.
+    /// for its answer here. A row of this tree that is not taken in yet (`install_rows`, a full disk)
+    /// is ready only when its service runs from before and is ready.
     fn deps_blocked(&mut self, after: &[String], wait: Duration) -> Deps {
         let mut deps = Deps::default();
         for d in after {
             let ready = match self.kids.get(d) {
                 Some(k) => Some(self.keeper.status(d).is_some_and(|st| is_ready(&k.row, &st, &Bo::read(&self.ctx, d), sys::now_ms()))),
-                None => match self.reg.get(d).and_then(|r| r.ready.clone()) {
-                    Some(probe) => self.outside_ready(d, probe, wait),
-                    None => Some(true),
+                None => match self.reg.mine(&self.ctx.tree).into_iter().find(|r| r.id == *d) {
+                    Some(r) => Some(self.keeper.status(d).is_some_and(|st| is_ready(&r, &st, &Bo::read(&self.ctx, d), sys::now_ms()))),
+                    None => match self.reg.get(d).and_then(|r| r.ready.clone()) {
+                        Some(probe) => self.outside_ready(d, probe, wait),
+                        None => Some(true),
+                    },
                 },
             };
             match ready {
@@ -2712,6 +2725,40 @@ mod tests {
         r.w.borrow_mut().no_pair = false;
         r.d.install_rows(); // as the next tick does
         assert!(r.d.kids.contains_key("b"));
+        assert_eq!(r.d.unwritten, None);
+    }
+
+    /// A full disk at the start: the registry copy is the old one, and `bold run` would start a changed row from it.
+    #[test]
+    fn a_changed_row_does_not_start_from_the_old_registry_copy() {
+        use std::os::unix::fs::PermissionsExt;
+        let row = |id: &str, v: u16| format!(r#""id":"{id}","kind":"server","env":{{"V":"{v}"}}"#);
+        let limit = |v: u16| format!(r#""id":"limit","kind":"server","stopGraceS":{v}"#);
+        let mut r = Rig::new("old-copy", &[&row("same", 1), &row("changed", 1), &row("live", 1), &limit(5)]);
+        r.show("live", 4242, true);
+        r.show("changed", 0, true); // its supervisor is there, the service is down
+        let ctx = r.d.ctx.clone();
+        std::fs::write(r.dir.join("doc.json"), Rig::doc(&[&row("same", 1), &row("changed", 2), &row("live", 2), &row("new", 1), &limit(6)])).unwrap();
+        // Each write of the copy fails: its folder takes no new file (run as root, this test fails).
+        let mode = |m: u32| std::fs::set_permissions(ctx.sup(), std::fs::Permissions::from_mode(m)).unwrap();
+        r.d = Daemon::new(&ctx, Box::new(Fake(r.w.clone())), super::read_registry(&ctx).unwrap(), Persist::default(), 0.0);
+        r.d.launchd = (crate::sys::now_ms(), HashSet::new());
+        mode(0o555);
+        r.d.install_rows();
+        mode(0o755);
+        let kept = |d: &Daemon| { let mut k: Vec<String> = d.kids.keys().cloned().collect(); k.sort(); k };
+        assert_eq!(kept(&r.d), ["limit", "live", "same"], "{:?}", r.d.unwritten);
+        let why = r.d.unwritten.clone().unwrap();
+        assert!(["registry.json", "changed: ", "new: "].iter().all(|x| why.contains(x)) && !why.contains("same: "), "{why}");
+        // What comes after a row that waits is not started before it, although it has no probe.
+        let after = ["changed".to_string(), "elsewhere".to_string()];
+        assert_eq!(r.d.deps_blocked(&after, DEP_PROBE_WAIT).not_ready, ["changed"]);
+        // One that could not be taken in, but runs from before, holds nothing back.
+        let live = r.d.kids.remove("live").unwrap();
+        assert!(r.d.deps_blocked(&["live".to_string()], DEP_PROBE_WAIT).not_ready.is_empty());
+        r.d.kids.insert("live".into(), live);
+        r.d.install_rows(); // the next tick, with room
+        assert_eq!(kept(&r.d), ["changed", "limit", "live", "new", "same"]);
         assert_eq!(r.d.unwritten, None);
     }
 

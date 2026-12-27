@@ -101,6 +101,7 @@ Machine-written files are JSON. `module.toml` and the app manifests are TOML and
 | The resource guard | `docs/parts/guard.md` |
 | The lifeboat | `docs/parts/lifeboat.md` |
 | Admission before heavy work (`room`, `slot`) | `docs/parts/room.md` |
+| Who holds which port (`ports`) | `docs/parts/ports.md` |
 | A command of the owner that stays up (`keep`) | `docs/parts/keep.md` |
 | VM slots: the two macOS guests; the limits of OrbStack and Colima (`vm`) | `docs/parts/vm.md` |
 | Modules and the survival test | `docs/parts/modules.md` |
@@ -115,6 +116,7 @@ Machine-written files are JSON. `module.toml` and the app manifests are TOML and
 | Disk report, cleanup, Spotlight | `docs/parts/disk.md` |
 | Throwaway simulators | `docs/parts/sim.md` |
 | Test phones: USB iPhones kept ready and leased to jobs (`boldos device`) | `docs/parts/devices.md` |
+| Cover: hide the screen while agents work (`boldos cover`; the app is the owner's) | `docs/parts/cover.md` |
 | Token tracking (opt-in, as the owner) | `docs/parts/tokens.md` |
 | Energy use and its cost (on by default; a sampler row, `bold-power`) | `docs/parts/energy.md` |
 | Hold a plugged-in MacBook at a charge limit (a row of the root supervisor tree, `bold-power charge`) | `docs/parts/battery.md` |

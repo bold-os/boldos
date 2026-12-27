@@ -19,6 +19,59 @@ name: what changes, in a few words
 
 <!-- The next version: add its section just below this line, as "## X.Y.Z". -->
 
+## 0.4.5
+
+This update restarts BoldOS's own services. Your apps keep running, and the Mac does not restart.
+
+agents: Claude Code and Codex get the BoldOS tools in each session
+- Why: BoldOS had an MCP server, but nothing told the agents about it. `boldos skill install` now adds it, for each Claude
+  account on the Mac too, and its tools say when to use them. They only read. After that, each BoldOS update brings
+  the tools, the skill and the note up to date by itself
+- Restarts: nothing
+- Check: run `boldos skill install`, start a new Claude Code session, and ask which program holds port 8480
+
+ports: see which program holds a port
+- Why: when another program, or an old copy of an app, held an app's port, the app failed again and again and nothing said
+  why. `boldos ports` now shows each port with its program, and a red app line names the program that holds its port
+- Restarts: nothing
+- Check: `boldos ports 8480` shows `bold-web`
+
+services: a stop for memory does not count as a crash
+- Why: when the lifeboat stopped the Mes hub to free memory and the hub ended at once, BoldOS took that for a crash. Five in
+  10 minutes paused it. Now it waits until memory is free again, 15 minutes at most, and then starts
+- Restarts: nothing
+
+services: a full disk at the start does not start an old version of a changed service
+- Why: BoldOS could not write its own copy of the changed settings, and started the service with the old ones. Now such a
+  service, and what depends on it, waits until there is room
+- Only when: the disk is full while BoldOS starts
+- Restarts: nothing
+
+spotlight: keep any folder out of the search
+- Why: `boldos spotlight exclude` took only the places of the disk report. It now takes a folder in your home. It refuses
+  macOS's own folders, a whole cloud drive, and what you set as never touched
+- Do: `boldos spotlight exclude ~/code/build`. `boldos spotlight include ~/code/build` undoes it
+- Restarts: nothing
+- Check: System Settings > Spotlight > Search Privacy shows the folder
+
+update: a rollback is final after 2 minutes, not 10
+- Why: `boldos update rollback` switches in a few seconds, but BoldOS then watched it for 10 minutes and took no update.
+  The old version ran on this Mac before, so 2 minutes are enough. An update keeps its 10 minutes
+- Only when: you go back to 0.4.5 or later
+- Restarts: nothing
+
+uninstall: an app that ran in your session stops too
+- Why: `sudo boldos uninstall` left a package app's program running in your login session (Mes: the iMessage part), and
+  could say that files of an app's account were left when none were. The account then stayed
+- Restarts: nothing
+
+cover: `boldos cover`
+- Why: agents see whether they can use the screen while the app Cover hides it, and you can get a message when the Mac was
+  locked and nobody asked for it
+- Only when: you have the app Cover. BoldOS does not ship it
+- Restarts: nothing
+- Check: `boldos cover`
+
 ## 0.4.4
 
 This update restarts BoldOS's own services. Your apps keep running, and the Mac does not restart.

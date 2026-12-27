@@ -10,7 +10,7 @@
 //!     s6-supervise to stop wanting the service up (s6-supervise.c `finish_z`). The down file keeps it
 //!     down even if its supervisor is replaced.
 
-use crate::backoff::{exit_hold, lifeboat_exit, on_exit, pcontrol_shed, record_exit, signal_name, Action, Exit, LifeboatExit};
+use crate::backoff::{exit_hold, lifeboat_exit, line_decides, on_exit, pcontrol_shed, record_exit, signal_name, Action, Exit, LifeboatExit};
 use crate::ctx::Ctx;
 use crate::state::{self, Bo, LastExit, Policy};
 use crate::sys;
@@ -154,7 +154,9 @@ pub fn cmd_finish(ctx: &Ctx, id: &str, args: &[String]) -> i32 {
             // kills.json is written before the lifeboat's first signal, but it waits at most 200 ms for a slow disk: a
             // row that died of SIGTERM or SIGKILL with no record yet gets one more look 500 ms later, when the lifeboat
             // runs armed. That look reads the lifeboat's own line again first (the exact match), then the records.
-            if oom.is_none() && main_pid.is_some() && matches!(signal.as_deref(), Some("SIGTERM" | "SIGKILL")) && state::kills_armed(state::read_kills_doc(ctx).as_ref(), now) {
+            // A `runaway` that the record names gets the same look: only the line can judge it (`line_decides`).
+            let no_record = || oom.is_none() && main_pid.is_some() && matches!(signal.as_deref(), Some("SIGTERM" | "SIGKILL")) && state::kills_armed(state::read_kills_doc(ctx).as_ref(), now);
+            if line_decides(signal.as_deref(), main_pid, start_us, &record.borrow(), now) || no_record() {
                 std::thread::sleep(std::time::Duration::from_millis(500));
                 let later = sys::now_ms();
                 if let Some(lb) = state::read_lifeboat(ctx).and_then(|k| lifeboat_exit(main_pid, start_us, &k, later)) {
@@ -233,6 +235,46 @@ mod tests {
         assert_eq!(failures("never", 600.0), 0, "asked for while this process ran");
         started(10.0);
         assert_eq!(failures("never", 600.0), 1, "negative control: a marker from long before this process");
+        let _ = std::fs::remove_dir_all(&ctx.root);
+    }
+
+    /// The hub is `core` and ends at once on SIGTERM: `finish` runs before the lifeboat's line is there.
+    #[test]
+    fn a_runaway_kill_of_a_core_row_waits_for_the_line_that_judges_it() {
+        let ctx = ctx("runaway");
+        let boat = ctx.state.join("box-resources/lifeboat");
+        std::fs::create_dir_all(ctx.files()).unwrap();
+        std::fs::create_dir_all(&boat).unwrap();
+        std::fs::write(ctx.registry_path(), r#"{"format":1,"rows":[{"id":"hub","kind":"server","tier":"core","managed":"sup","expect":"up","run":["/usr/bin/true"]}]}"#).unwrap();
+        // `level`: the kernel's level on the line, which comes 200 ms after `finish` started. None: no line comes.
+        let ends = |level: Option<i32>, args: [&str; 2]| {
+            let _ = std::fs::remove_file(ctx.file("hub", "bo"));
+            let _ = std::fs::remove_file(boat.join("lifeboat.jsonl"));
+            let now = sys::now_ms();
+            let start_s = (now / 1000.0) as u64 - 60;
+            state::write_pid_record(&ctx, "hub", 999_999, start_s * 1_000_000);
+            let kills = format!(r#"{{"updated_ms":{now},"mode":"armed","last_resort":"armed","acting":true,"level":"act","kills":[{{"pid":999999,"pgid":999999,"start_s":{start_s},"ts":{now},"why":"runaway"}}]}}"#);
+            std::fs::write(boat.join("kills.json"), kills).unwrap();
+            let log = boat.join("lifeboat.jsonl");
+            let late = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                if let Some(l) = level {
+                    let line = format!(r#"{{"ev":"term","mode":"armed","pid":999999,"start":{},"ts":{now},"tier":"normal","reason":"runaway: 3 GB","kernel_level":{l}}}"#, start_s * 1_000_000);
+                    std::fs::write(log, line + "\n").unwrap();
+                }
+            });
+            cmd_finish(&ctx, "hub", &args.map(String::from));
+            late.join().unwrap();
+            let bo = Bo::read(&ctx, "hub");
+            let held = matches!(bo.policy, Policy::Held(state::HoldBy::Lifeboat));
+            // A hold leaves a `down` file in the service's folder: here it is the crate's folder, so it goes away again.
+            assert_eq!(std::fs::remove_file("down").is_ok(), held);
+            (bo.failures.len(), held)
+        };
+        assert_eq!(ends(Some(2), ["256", "15"]), (0, true), "the kernel was under pressure: held");
+        assert_eq!(ends(Some(2), ["143", "0"]), (0, true), "it handles SIGTERM and ends with a code");
+        assert_eq!(ends(Some(1), ["256", "15"]), (1, false), "a calm kernel: the row misbehaved");
+        assert_eq!(ends(None, ["256", "15"]), (1, false), "no line: the record alone does not hold a core row");
         let _ = std::fs::remove_dir_all(&ctx.root);
     }
 

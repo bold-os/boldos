@@ -33,7 +33,7 @@ use crate::appfiles::{
     desired, installed_ids, installed_rows, installed_version, load_desired, receipt, receipt_path,
     row_ids, set_desired, set_stopped, stopped_path,
 };
-use crate::applines::{agent_line, declined_by_preset, has_agent, lines_for};
+use crate::applines::{agent_line, declined_by_preset, lines_for};
 use crate::applookup::{catalogue_or_fail, fail, installed_app, load, unknown};
 use crate::apptree::{children_with, fragment_path, sup_children, sup_row, sup_row_sent};
 use crate::appundo::{
@@ -42,6 +42,7 @@ use crate::appundo::{
 };
 use crate::component::{self, Failed};
 use crate::deadman::sh_quote;
+use crate::pkgsession::has_agent;
 use crate::rowsandbox::program_roots;
 use crate::store::{self, ni};
 use crate::tree::Budget;
@@ -91,6 +92,17 @@ fn in_release(cfg: &Config, app: &App) -> bool {
     cfg.boldos_root.join("current/libexec").join(dir).is_dir()
 }
 
+/// Why an app cannot run on this kind of Mac, in words for a person, or None (docs/parts/intel.md).
+fn wrong_mac(app: &App, intel: bool) -> Option<String> {
+    (intel && app.apple_silicon).then(|| {
+        format!(
+            "{} does not run on this Mac: it needs a Mac with Apple silicon, and this one has an Intel processor",
+            app.name
+        )
+    })
+}
+const INTEL: bool = cfg!(target_arch = "x86_64");
+
 pub fn list(cfg: &Config) -> (ExitCode, Envelope) {
     let cat = match catalogue_or_fail(cfg, "app") {
         Ok(c) => c,
@@ -101,18 +113,25 @@ pub fn list(cfg: &Config) -> (ExitCode, Envelope) {
         .iter()
         .map(|a| {
             let secret = missing_secret(cfg, &cat, a);
-            obj(vec![
+            let mut o = obj(vec![
                 ("id", s(&a.id)),
                 ("name", s(&a.name)),
                 ("summary", s(&a.summary)),
                 ("tier", s(&a.tier)),
                 ("installed", b(receipt(cfg, &a.id).is_some())),
                 // `true` is no promise: nothing is fetched here.
-                ("installable", b(secret.is_none() && in_release(cfg, a))),
+                (
+                    "installable",
+                    b(secret.is_none() && in_release(cfg, a) && wrong_mac(a, INTEL).is_none()),
+                ),
                 ("needs_secret", json::opt_s(&secret.map(str::to_string))),
                 ("desired", json::opt_s(&desired(cfg, &a.id))),
                 ("session_agent", b(a.session_agent.is_some())),
-            ])
+            ]);
+            if let Some(why) = wrong_mac(a, INTEL) {
+                o.set("why_not", s(&why));
+            }
+            o
         })
         .collect();
     let mut e = Envelope::new("app", true);
@@ -229,6 +248,12 @@ pub fn install_rises(cfg: &Config, id: &str) -> bool {
 pub fn install(ctx: &Ctx, id: &str, txn: &str, behind: Behind) -> (ExitCode, Envelope) {
     let verb = "app.install";
     let cfg = &ctx.cfg;
+    if let Some(why) = load(cfg)
+        .ok()
+        .and_then(|c| c.app(id).and_then(|a| wrong_mac(a, INTEL)))
+    {
+        return fail(verb, ExitCode::RefusedByPolicy, &why, None);
+    }
     // A channel component: a fresh check first, so the install takes the channel's offer (`channel.rs`).
     let channel = crate::channel::check(ctx, id);
     let cat = match catalogue_or_fail(cfg, verb) {
@@ -1606,6 +1631,26 @@ pub fn pull(ctx: &Ctx, model: &str) -> (ExitCode, Envelope) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The real catalogue on an Intel Mac: Mes and the macOS models say that they need Apple silicon, Ollama installs.
+    #[test]
+    fn an_intel_mac_is_told_which_apps_it_cannot_run() {
+        let app = |id: &str| {
+            let p = format!(
+                "{}/../../catalog/native/{id}/app.json",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let v = json::parse(&fs::read_to_string(p).unwrap()).unwrap();
+            catalog::parse_app(&v).unwrap()
+        };
+        let why = wrong_mac(&app("mes"), true).unwrap();
+        assert!(why.contains("needs a Mac with Apple silicon"), "{why}");
+        assert!(wrong_mac(&app("preowned"), true).is_some());
+        assert_eq!(wrong_mac(&app("ollama"), true), None);
+        for id in ["mes", "preowned", "ollama"] {
+            assert_eq!(wrong_mac(&app(id), false), None, "{id} on Apple silicon");
+        }
+    }
 
     /// Under the personal preset an app's request for a power, boot or name setting is declined until the owner allows
     /// that module; then it is asked as on any other preset, and setup is the next step again.
