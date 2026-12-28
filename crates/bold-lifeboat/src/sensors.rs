@@ -92,7 +92,7 @@ pub const MAP_ENTRY_ZONE: &[u8] = b"VM.map.entries";
 /// with spaces; `zprint` prints the dotted form). Both are accepted, exactly.
 pub const MAP_ENTRY_ZONE_SNAPSHOT: &[u8] = b"VM map entries";
 
-const ESRCH: i32 = 3;
+use bold_sys::ESRCH;
 
 /// A fall of the thermal level shows only after this many polls in a row below the shown level (a rise shows at once).
 pub const THERMAL_DOWN_POLLS: u32 = 3;

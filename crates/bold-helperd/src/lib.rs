@@ -39,7 +39,6 @@ pub mod appundo;
 pub mod appupgrade;
 pub mod auto;
 pub mod autoclean;
-pub mod boot;
 pub mod candidate;
 pub mod cargo_target;
 pub mod channel;
@@ -66,6 +65,10 @@ pub mod host;
 pub mod launchers;
 pub mod lifeboat;
 pub mod listeners;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::boot;
 pub mod manifest;
 pub mod markfile;
 pub mod marks;

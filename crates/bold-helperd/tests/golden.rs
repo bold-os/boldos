@@ -428,7 +428,7 @@ impl Rig {
                 "echo \"$1 $2\" >> '{r}/sup.log'\n[ \"$1\" = reload ] && mkdir -p '{r}/var/boldos/sup/sup' && cp '{r}/state/registry/registry.json' '{r}/var/boldos/sup/sup/registry.json'\ncase \"$1\" in\n  status) printf '{{\"ok\":true,\"children\":[{{\"id\":\"demo\",\"state\":\"%s\"}},{{\"id\":\"lanapp\",\"state\":\"running\"}}]}}\\n' \"$(cat '{r}/rowstate')\";;\n  start|restart) echo running > '{r}/rowstate'; echo '{{\"ok\":true}}';;\n  stop) echo stopped > '{r}/rowstate'; echo '{{\"ok\":true}}';;\n  *) echo '{{\"ok\":true}}';;\nesac\nexit 0\n"
             ),
         );
-        script(&root.join("fake-ps"), "exit 0\n");
+        script(&root.join("fake-ps"), "echo /sbin/launchd\n");
         script(
             &root.join("fake-ipconfig"),
             &format!("[ \"$1\" = getifaddr ] && cat '{r}/ip.'\"$2\" 2>/dev/null\n"),

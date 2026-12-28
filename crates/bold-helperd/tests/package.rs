@@ -138,7 +138,7 @@ impl Rig {
                 "[ -e '{r}/sup-down' ] && exit 1\necho \"$1 $2\" >> '{r}/sup.log'\n[ \"$1\" = reload ] && [ -e '{r}/no-reload' ] && {{ echo 'reload refused' >&2; exit 1; }}\n[ \"$1\" = reload ] && mkdir -p '{r}/sup-root/sup/sup' && cp '{r}/state/registry/registry.json' '{r}/sup-root/sup/sup/registry.json'\nkids=\"$(cat '{r}/kids' 2>/dev/null || echo mes-hub mes-cell)\"\nst=\"$(cat '{r}/rowstate' 2>/dev/null || echo running)\"\ncase \"$1\" in\n  status) [ -e '{r}/on-status' ] && . '{r}/on-status'; out=''; for k in $kids; do s=\"$(cat '{r}/rowstate-'$k 2>/dev/null || echo $st)\"; u=false; [ -e '{r}/held-'$k ] && s=stopped && u=true; out=\"$out${{out:+,}}{{\\\"id\\\":\\\"$k\\\",\\\"state\\\":\\\"$s\\\",\\\"userStopped\\\":$u}}\"; done; echo \"{{\\\"ok\\\":true,\\\"children\\\":[$out]}}\";;\n  start|stop) for k in $kids; do [ \"$k\" = \"$2\" ] && {{ if [ \"$1\" = stop ]; then touch '{r}/held-'$k; else rm -f '{r}/held-'$k; fi; echo '{{\"ok\":true}}'; exit 0; }}; done; echo '{{\"ok\":false,\"error\":\"no such registry id\"}}'; exit 1;;\nesac\nexit 0\n"
             ),
         );
-        script(&rig.root.join("fake-ps"), "exit 0\n");
+        script(&rig.root.join("fake-ps"), "echo /sbin/launchd\n");
         // tmutil: the excluded paths are the lines of <root>/tm-excluded; <root>/tm.fail makes addexclusion fail.
         script(
             &rig.root.join("fake-tmutil"),

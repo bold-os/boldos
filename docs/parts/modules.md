@@ -14,7 +14,7 @@ name = "power"                    # equals the directory name
 summary = "one sentence"
 presets = ["server", "shared", "personal"]    # the presets the module supports
 opt_in_presets = ["personal"]     # optional; under these presets it runs only with allow.<name> on (power, boot, name)
-platforms = ["macos"]
+platforms = ["macos"]             # macos, linux, windows or ios; another word is a load error
 chassis = ["desktop", "laptop"]   # optional; absent = every chassis
 laptop_use = ["stationary"]       # optional; a laptop only; absent = every use (see "Presets and chassis")
 registry_fragment = false         # optional; true: apply writes a supervisor row fragment, and helperd merges it
@@ -69,7 +69,7 @@ capture = "capture.sh"            # optional
   count a module with `registry_fragment` and no receipt as a change (`row` is `absent`, will be `present`), unless its
   switch reads `off` under the preset. On a new install `server` and `shared` add `cpu` and `energy`, and `personal`
   adds `cpu` (`energy.measure` is off there). `tcc` is added only with `tcc.watch on`, `net` only with `net.repair dry`, `battery` only on a stationary
-  MacBook. An older install shows a row that it never had in its next plan. A switch that goes off later does not take
+  MacBook, `low-battery` on every laptop. An older install shows a row that it never had in its next plan. A switch that goes off later does not take
   the row out: the row idles.
 - **`registry_tree = "root"`**: the fragment is `<state>/registry/root.d/<name>.json`, and its rows run in the root
   supervisor tree, as root (`battery`, `cpu`). It is the only way to add a root row: the manifest does not load without
@@ -95,7 +95,7 @@ script.
 | Dry run | `--dry-run` sets nothing and writes nothing, not even the saved values or the state directory. |
 | Say what changes | Before a step turns something off or changes an address, `apply`, `remove` and `plan` say so in one plain line in their normal output, for example `boot: this turns off: SSH to this Mac, restart after power loss, as before BoldOS`. It is a fact, not a warning. |
 | Skip with a reason | A setting this Mac does not support is skipped with a logged reason, never forced. |
-| Output | `apply` and `remove` log to stderr. `verify` prints JSON lines to stdout and exits non-zero if a check failed. |
+| Output | `apply` and `remove` log to stderr. `verify` prints JSON lines to stdout and exits non-zero if a check failed. `remove` exits 75 when it cannot read a setting of the owner now: the uninstall then keeps the module's receipt and saved values, and goes on. |
 
 The commands:
 
@@ -273,10 +273,12 @@ Every module lists every preset and both chassis; `power`, `boot` and `name` are
 | `cpu` | changes none, root, default on | Writes one row for the root supervisor tree (`bold-cpu daemon`, the CPU ledger) and its data folder `/var/boldos-root/cpu`; remove takes the row out and keeps the numbers. `boldos prefs set cpu.ledger off` stops the recording. Verify has `ledger` (`fresh`, `stale`, `off`, `absent`), `mode` (`root` or `user`) and `accounted` (the last row's shares of busy time and its unread count), all info. It does not apply to the workstation profile, which has no root tree (`docs/parts/cpu.md`). |
 | `tcc` | changes none, root, default off | Writes one row for the root supervisor tree (`boldos tcc run`, the consent-prompt watcher) and its data folder `/var/boldos-root/tcc` (mode 750, group admin); remove takes the row out and keeps the record. `boldos prefs set tcc.watch on`, then `boldos plan` and apply, starts it; `off` stops it. Verify has `watcher` (`fresh`, `stale`, `off`, `absent`), one `prompt` line per prompt that waits for a person (a warn, severity high, never red) or `none`/`unknown`, and `denied`, all info. It answers no prompt. Not on the workstation profile (no root tree) (`docs/parts/tcc.md`). |
 | `battery` | changes setting, root, stationary laptop only | Writes one row for the root supervisor tree (`boldos battery run`) that tries to hold a plugged-in MacBook at `battery.limit` (80% by default; not shown on a real MacBook yet); remove turns charging back on. Verify has `method`, `holding`, `conflict` and `native_limit`, all info (`docs/parts/battery.md`). |
+| `low-battery` | changes none, root, laptop only, default on | Writes one row for the root supervisor tree (`boldos battery low`): when the battery falls, also behind a weak charger, it tells every live agent-deck session at 20% and 10%, and puts the Mac to sleep at `battery.sleep-at` (5%). `boldos prefs set battery.low off` stops it. Verify has `mode`, `sleep` and `battery`, all info (`docs/parts/low-battery.md`). |
 | `net` | changes none, root, default off | Writes one row for the root supervisor tree (`boldos net run`): it looks every two minutes whether this Mac is online, and writes down a lost network and the repair it would do. It does no repair yet. `boldos prefs set net.repair dry`, then `boldos plan` and apply, starts it. Verify has `mode`, `link` and `repairs`, all info (`docs/parts/net.md`). |
 | `agents` | changes none, verify only | Detects the owner's agent tools for the needs list (`docs/parts/needs.md`). |
 | `vm` | changes none, verify only | Reports the cores and memory that OrbStack and each Colima profile may use, and a saved setting that waits for a restart (`docs/parts/vm.md`, "Linux VM engines"). Every line is info. |
 | `ssh-keys` | changes a setting, root, lockout risk, opt-in | Password logins over SSH off, with one sshd drop-in file. It needs a key that works, and `boldos confirm`; without the confirm BoldOS undoes it (`docs/parts/ssh-keys.md`). |
+| `services` | changes a setting, root | Siri, Handoff, AirDrop and the reports to Apple, each off only when the owner sets `services.<group> off`. Saves and restores the earlier values. Every line is info until then (`docs/parts/services.md`). |
 | `security` | changes none, root, verify only | Reports Gatekeeper, SIP, the firewall, Remote Apple Events, network time, Guest, the sharing services that are on, MDM or profiles, automatic security updates, AirDrop, sudo rules with no password, and the SSH server's login settings. Every line is info, with a severity and a why. |
 
 Rules that hold for these modules:
@@ -452,7 +454,7 @@ there. The supervisor's state root is a different directory (`docs/parts/supervi
 | `crates/bold-helperd/src/modrun.rs` | Run a command, read verify lines, compare states. |
 | `crates/bold-helperd/src/txn.rs` | The transaction, the rollback and the receipts. |
 | `crates/bold-helperd/src/survive.rs` | The survival test and the badge. |
-| `tests/modules-smoke.sh`, `tests/modules-v010.sh`, `tests/modules-backup.sh`, `tests/modules-homeqs.sh`, `tests/modules-security.sh`, `tests/modules-ssh-keys.sh`, `tests/modules-net.sh`, `tests/modules-settings.sh` | The module tests, with fake tools and a fake root tree. No real module runs there. `modules-settings.sh` holds the dry-run, saved-value and "say what changes" rules for `power`, `boot` and `name`. |
+| `tests/modules-smoke.sh`, `tests/modules-v010.sh`, `tests/modules-backup.sh`, `tests/modules-homeqs.sh`, `tests/modules-security.sh`, `tests/modules-ssh-keys.sh`, `tests/modules-net.sh`, `tests/modules-low-battery.sh`, `tests/modules-settings.sh`, `tests/modules-services.sh` | The module tests, with fake tools and a fake root tree. No real module runs there. `modules-settings.sh` holds the dry-run, saved-value and "say what changes" rules for `power`, `boot` and `name`. |
 | `tests/helperd-manifests.sh` | The manifests compile and helperd parses them. |
 
 History: `docs/history/architecture-v0.1.md` (sections 6 and 10), `docs/history/contract-v1-full.md` ("Survival").

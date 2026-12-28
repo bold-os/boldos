@@ -288,7 +288,7 @@ impl<'a> Daemon<'a> {
         }
         // A guest VM (`docs/parts/lifeboat.md`, "Guest mode and the host hint"): what the kernel says, once; the rules'
         // `guest` key may force it either way and is read at each poll.
-        let hv_detected = bold_sys::sysctl_int("kern.hv_vmm_present").is_some_and(|v| v != 0);
+        let hv_detected = bold_sys::is_guest();
         let guest = ld.rules.guest.resolve(hv_detected);
         log.mlock = Some(locked);
         let why = crate::mlock::reason_of(&locked, guest);

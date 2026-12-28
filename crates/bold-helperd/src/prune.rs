@@ -6,7 +6,6 @@
 //! The Installer's receipt for a pruned version (`co.boldos.release.<v>`) stays; uninstall forgets every one.
 
 use crate::component;
-use crate::exec;
 use crate::feed::Version;
 use crate::layout;
 use crate::Config;
@@ -14,7 +13,6 @@ use crate::Ctx;
 use bold_proto::event::Sev;
 use bold_proto::json::{arr, obj, s};
 use std::path::Path;
-use std::time::Duration;
 
 pub const KEEP: usize = 3;
 
@@ -54,23 +52,7 @@ pub fn in_use(cfg: &Config, dir: &Path) -> Result<bool, String> {
     if cfg.lsof.as_os_str().is_empty() {
         return Err("no lsof is configured".to_string());
     }
-    let o = exec::run_command(
-        {
-            let mut c = std::process::Command::new(&cfg.lsof);
-            c.args(["-w", "-Fp", "+D", &dir.to_string_lossy()])
-                .env_clear()
-                .env("PATH", exec::PATH);
-            c
-        },
-        Duration::from_secs(60),
-    );
-    // lsof exits 1 when it lists nothing.
-    match o.code {
-        _ if o.cut() && o.stdout.trim().is_empty() => Err(format!("lsof {}", o.why())),
-        Some(0) => Ok(!o.stdout.trim().is_empty()),
-        Some(1) if o.stdout.trim().is_empty() && !o.timed_out => Ok(false),
-        _ => Err(format!("lsof {}", o.why())),
-    }
+    bold_host::files::open_under(&cfg.lsof, dir)
 }
 
 /// Prune now. Returns the names removed. Every decision is an `update.step` event.

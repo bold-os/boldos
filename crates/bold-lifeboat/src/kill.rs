@@ -27,10 +27,7 @@ pub const TERM_WAIT_MS: u64 = 5_000;
 /// The tick at which a pending escalation is looked at, and the wait from SIGKILL to the survivor count.
 pub const STEP_MS: u64 = 250;
 
-pub const SIGKILL: i32 = 9;
-pub const SIGTERM: i32 = 15;
-pub const SIGSTOP: i32 = 17;
-pub const SIGCONT: i32 = 19;
+pub use bold_sys::{SIGCONT, SIGKILL, SIGSTOP, SIGTERM};
 
 /// One member of the kill set: pid, start time (µs), uid.
 pub type Member = (i32, u64, u32);

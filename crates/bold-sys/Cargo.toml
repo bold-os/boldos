@@ -15,8 +15,8 @@ license = "AGPL-3.0-only"
 rustix = { version = "1.1", default-features = false, features = ["std", "process", "fs", "mm"] }
 # nix (=0.32.0, already vendored for boldos, bold-helperd and bold-guestlink; 2026-12-20): posix_spawn with SETEXEC
 # (`process`) and signal(3) (`signal`) for the supervisor calls moved here from boldos/src/sys.rs. Safe API but
-# `signal`, an unsafe fn (one site). No new crate.
-nix = { version = "=0.32.0", default-features = false, features = ["process", "signal"] }
+# `signal`, an unsafe fn (one site). No new crate. `socket` (2026-12-27): the pid at the other end of a socket.
+nix = { version = "=0.32.0", default-features = false, features = ["process", "signal", "socket"] }
 
 # Tests only: the `time` feature of the same rustix, for clock_gettime on the thread and process CPU clocks (an
 # independent measure of CPU time for the rusage unit test). The release build does not get it.

@@ -54,8 +54,6 @@ pub const NOGROUP: u32 = bold_proto::paths::POOL_GID;
 pub const HOME: &str = "/var/empty";
 pub const SHELL: &str = "/usr/bin/false";
 const FIND: &str = "/usr/bin/find";
-const PKILL: &str = "/usr/bin/pkill";
-const PGREP: &str = "/usr/bin/pgrep";
 const SWEEP_TIMEOUT: Duration = Duration::from_secs(300);
 /// The deepest the root walk goes; a deeper tree fails the sweep (it is not seen whole).
 const WALK_DEPTH: usize = 256;
@@ -479,21 +477,7 @@ fn dscl_create(cfg: &Config, name: &str, kv: Option<(&str, &str)>) -> Result<(),
         }
         return Ok(());
     }
-    let mut cmd = Command::new(&cfg.dscl);
-    cmd.args([".", "-create", &path]);
-    if let Some((k, v)) = kv {
-        cmd.args([k, v]);
-    }
-    let o = exec::run_command(cmd, Duration::from_secs(30));
-    if o.success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "dscl . -create {path}{shown}: {} {}",
-            o.why(),
-            o.stderr_tail()
-        ))
-    }
+    bold_host::accounts::set(&cfg.dscl, name, kv)
 }
 
 /// A test file's line, once.
@@ -524,45 +508,7 @@ fn attrs(cfg: &Config, name: &str) -> Result<Option<Vec<(String, String)>>, Stri
             .collect();
         return Ok((!a.is_empty()).then_some(a));
     }
-    let mut cmd = Command::new(&cfg.dscl);
-    cmd.args([".", "-read", &format!("/Users/{name}")]);
-    let o = exec::run_command(cmd, Duration::from_secs(30));
-    if o.spawn_error.is_some() || o.timed_out || o.cut() {
-        return Err(format!("dscl . -read /Users/{name}: {}", o.why()));
-    }
-    if !o.success() {
-        if o.stderr.contains("eDSRecordNotFound") || o.stderr.contains("-14136") {
-            return Ok(None);
-        }
-        return Err(format!(
-            "dscl . -read /Users/{name}: {} {}",
-            o.why(),
-            o.stderr_tail()
-        ));
-    }
-    Ok(Some(dscl_attrs(&o.stdout)))
-}
-
-/// What `dscl . -read` prints: `Key: value` on one line, or `Key:` and the value on the next lines, indented. A key that
-/// is not one of Apple's standard ones has its type before it: `dsAttrTypeNative:IsHidden: 1`.
-fn dscl_attrs(text: &str) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = Vec::new();
-    for l in text.lines() {
-        if l.starts_with(' ') {
-            if let Some(last) = out.last_mut() {
-                if last.1.is_empty() {
-                    last.1 = l.trim().to_string();
-                }
-            }
-        } else if let Some((k, v)) = l
-            .strip_prefix("dsAttrTypeNative:")
-            .unwrap_or(l)
-            .split_once(':')
-        {
-            out.push((k.trim().to_string(), v.trim().to_string()));
-        }
-    }
-    out
+    bold_host::accounts::attributes(&cfg.dscl, name)
 }
 
 /// The attributes that are not as `make` sets them (none: the account is whole).
@@ -916,36 +862,19 @@ fn stop_uid(cfg: &Config, uid: u32) -> Result<(), String> {
             "uid {uid} is not in the BoldOS block: not signalled"
         ));
     }
-    let any = || -> Result<bool, String> {
-        for flag in ["-u", "-U"] {
-            let mut cmd = Command::new(PGREP);
-            cmd.args([flag, &uid.to_string()]);
-            let o = exec::run_command(cmd, Duration::from_secs(10));
-            match o.code {
-                Some(0) => return Ok(true),
-                Some(1) => {}
-                _ => return Err(format!("pgrep {flag} {uid}: {}", o.why())),
-            }
-        }
-        Ok(false)
-    };
-    for (sig, wait) in [("-TERM", 10), ("-KILL", 5)] {
-        if !any()? {
+    for (kill, wait) in [(false, 10), (true, 5)] {
+        if !bold_host::procs::runs_as(uid)? {
             return Ok(());
         }
-        for flag in ["-u", "-U"] {
-            let mut cmd = Command::new(PKILL);
-            cmd.args([sig, flag, &uid.to_string()]);
-            let _ = exec::run_command(cmd, Duration::from_secs(10));
-        }
+        bold_host::procs::end_all_of(uid, kill);
         for _ in 0..wait * 4 {
-            if !any()? {
+            if !bold_host::procs::runs_as(uid)? {
                 return Ok(());
             }
             std::thread::sleep(Duration::from_millis(250));
         }
     }
-    if any()? {
+    if bold_host::procs::runs_as(uid)? {
         return Err(format!(
             "a process of uid {uid} is still running after SIGKILL"
         ));
@@ -1833,7 +1762,7 @@ mod tests {
         let text = "dsAttrTypeNative:accountPolicyData:\n <?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n\
             dsAttrTypeNative:IsHidden: 1\nAppleMetaNodeLocation: /Local/Default\nNFSHomeDirectory: /var/empty\n\
             Password: *\nPrimaryGroupID: 4294967294\nRealName:\n BoldOS app user\nUniqueID: 902\nUserShell: /usr/bin/false\n";
-        let a = dscl_attrs(text);
+        let a = bold_host::accounts::parse_attributes(text);
         assert_eq!(wrong_attrs(&a, 902), Vec::<String>::new());
         assert_eq!(wrong_attrs(&a, 903), ["UniqueID"]);
         assert!(a.contains(&("RealName".into(), "BoldOS app user".into())));

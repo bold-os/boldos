@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+/// The systems a module may name (`std::env::consts::OS`). Another word is a load error: a typing error would turn the
+/// module off without a word.
+const PLATFORMS: [&str; 4] = ["macos", "linux", "windows", "ios"];
 /// The chassis names a manifest may list.
 pub const CHASSIS: [&str; 2] = ["desktop", "laptop"];
 /// The `laptop_use` names a manifest may list (`bold_proto::verb::LAPTOP_USE`, the preference `laptop.use`).
@@ -225,24 +228,32 @@ pub fn laptop_use_line(state: &Path, chassis: &str) -> Option<bold_proto::verify
     })
 }
 
-/// How long a chassis with no answer from `pmset` behind it is kept: a plan asks once per module, and each ask can take
+/// How long a chassis with no answer behind it is kept: a plan asks once per module, and each ask can take
 /// the whole timeout.
 const CHASSIS_RETRY: Duration = Duration::from_secs(60);
 
 /// A chassis, and until when it holds (`None`: for good).
 type Chassis = Option<(&'static str, Option<Instant>)>;
 
-/// The kept chassis, or a new look. `ask` gives `pmset -g batt`'s output; an empty one is no answer: `desktop`, and only
+/// The kept chassis, or a new look. `ask`: has it a battery? None is no answer: `desktop`, and only
 /// for `CHASSIS_RETRY`. Before 2026-12-22 one timeout made a MacBook a desktop until helperd restarted.
-fn chassis_kept(kept: &mut Chassis, now: Instant, ask: impl FnOnce() -> String) -> &'static str {
+fn chassis_kept(
+    kept: &mut Chassis,
+    now: Instant,
+    ask: impl FnOnce() -> Option<bool>,
+) -> &'static str {
     if let Some((c, until)) = kept {
         if until.is_none_or(|t| now < t) {
             return c;
         }
     }
-    let out = ask();
-    let c = chassis_of(&out);
-    let until = out.trim().is_empty().then(|| now + CHASSIS_RETRY);
+    let battery = ask();
+    let c = if battery == Some(true) {
+        "laptop"
+    } else {
+        "desktop"
+    };
+    let until = battery.is_none().then(|| now + CHASSIS_RETRY);
     *kept = Some((c, until));
     c
 }
@@ -252,28 +263,8 @@ fn chassis_kept(kept: &mut Chassis, now: Instant, ask: impl FnOnce() -> String) 
 /// (a `pmset` that does not answer is `desktop` in both).
 pub fn host_chassis() -> &'static str {
     static HOST: Mutex<Chassis> = Mutex::new(None);
-    chassis_kept(&mut crate::lock(&HOST), Instant::now(), || {
-        let mut c = std::process::Command::new("/usr/bin/pmset");
-        c.args(["-g", "batt"])
-            .env_clear()
-            .env("PATH", crate::exec::PATH);
-        let o = crate::exec::run_command(c, Duration::from_secs(5));
-        // A part may lack the battery's line: as no answer, asked again.
-        if o.cut() {
-            String::new()
-        } else {
-            o.stdout
-        }
-    })
-}
-
-/// `laptop` when `pmset -g batt` output names an internal battery, else `desktop` (pure).
-pub fn chassis_of(pmset_batt: &str) -> &'static str {
-    if pmset_batt.contains("InternalBattery") {
-        "laptop"
-    } else {
-        "desktop"
-    }
+    let now = Instant::now();
+    chassis_kept(&mut crate::lock(&HOST), now, bold_host::power::has_battery)
 }
 
 /// A command is a plain file name: no slash, no leading dot.
@@ -411,7 +402,13 @@ pub fn parse(dir: &Path, v: &Value) -> Result<Manifest, String> {
             }
             p
         },
-        platforms: strings(v, "platforms")?,
+        platforms: {
+            let p = strings(v, "platforms")?;
+            if let Some(bad) = p.iter().find(|x| !PLATFORMS.contains(&x.as_str())) {
+                return Err(format!("platforms '{bad}' is not {}", PLATFORMS.join(", ")));
+            }
+            p
+        },
         chassis: {
             let c = strings(v, "chassis")?;
             if let Some(bad) = c.iter().find(|x| !CHASSIS.contains(&x.as_str())) {
@@ -618,14 +615,14 @@ mod tests {
         assert!(!none.contains(&"qs".to_string()) && !none.contains(&"home".to_string()));
         assert!(!none.contains(&"tokens".to_string()));
         assert_eq!(none.len(), all.modules.len() - opt_in.len());
-        // The four root-tree modules name the appliance: the workstation is not offered them, the appliance is. Every other
+        // The five root-tree modules name the appliance: the workstation is not offered them, the appliance is. Every other
         // shipped module is still offered in both (the filter is the `profiles` key, nothing else).
         let ws = names(&load_enabled(
             &shipped,
             &state,
             bold_helper_core::Profile::Workstation,
         ));
-        for m in ["battery", "cpu", "net", "tcc"] {
+        for m in ["battery", "cpu", "low-battery", "net", "tcc"] {
             assert!(
                 none.contains(&m.to_string()) && !ws.contains(&m.to_string()),
                 "{m}"
@@ -637,7 +634,7 @@ mod tests {
             .filter(|m| !m.install_profiles.is_empty())
             .map(|m| m.name.as_str())
             .collect();
-        assert_eq!(named, ["battery", "cpu", "net", "tcc"]);
+        assert_eq!(named, ["battery", "cpu", "low-battery", "net", "tcc"]);
         assert_eq!(ws.len(), none.len() - named.len());
         // `module.qs on`: qs runs, home still does not.
         std::fs::write(
@@ -813,6 +810,13 @@ mod tests {
         let both = parse(&m, &doc(r#"["desktop","laptop"]"#)).unwrap();
         assert!(both.fits_chassis(|| panic!("a module for both never probes")));
         assert!(parse(&m, &doc(r#"["labtop"]"#)).is_err());
+        // A platform that no system has is a load error, not a module that never applies.
+        let mut wrong = doc(r#"["laptop"]"#);
+        wrong.set("platforms", json::parse(r#"["darwin"]"#).unwrap());
+        assert!(parse(&m, &wrong)
+            .err()
+            .unwrap()
+            .contains("platforms 'darwin'"));
         // `laptop_use`: a filter on a laptop only. A desktop passes; absent or both uses never probe.
         let with = |u: &str| {
             let mut d = doc(r#"["laptop"]"#);
@@ -837,23 +841,18 @@ mod tests {
                     .starts_with("this MacBook: portable (default); if it stays plugged in")
         );
         assert!(laptop_use_line(&none, "desktop").is_none());
-        assert_eq!(
-            chassis_of("Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)"),
-            "laptop"
-        );
-        assert_eq!(chassis_of("Now drawing from 'AC Power'\n"), "desktop");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_pmset_that_did_not_answer_is_asked_again_and_an_answer_is_kept() {
         let (t, mut kept) = (Instant::now(), None);
-        let never = || -> String { panic!("asked again") };
-        assert_eq!(chassis_kept(&mut kept, t, String::new), "desktop");
+        let never = || -> Option<bool> { panic!("asked again") };
+        assert_eq!(chassis_kept(&mut kept, t, || None), "desktop");
         // Within the minute it is not asked again; after it, the MacBook is a laptop, and that is kept.
         assert_eq!(chassis_kept(&mut kept, t, never), "desktop");
         let later = t + CHASSIS_RETRY;
-        let laptop = || " -InternalBattery-0 (id=1)".to_string();
+        let laptop = || Some(true);
         assert_eq!(chassis_kept(&mut kept, later, laptop), "laptop");
         assert_eq!(
             chassis_kept(&mut kept, later + CHASSIS_RETRY, never),
@@ -861,7 +860,7 @@ mod tests {
         );
         // A desktop's answer is kept too.
         let mut kept = None;
-        let desktop = || "Now drawing from 'AC Power'".to_string();
+        let desktop = || Some(false);
         assert_eq!(chassis_kept(&mut kept, t, desktop), "desktop");
         assert_eq!(chassis_kept(&mut kept, later, never), "desktop");
     }

@@ -82,7 +82,7 @@ fn reap(c: &mut Child) -> Option<i32> {
     match c.try_wait() {
         Ok(Some(st)) => Some(st.into_raw()),
         Ok(None) => None,
-        Err(e) if e.raw_os_error() == Some(10) => Some(-1), // ECHILD
+        Err(e) if e.raw_os_error() == Some(nix::libc::ECHILD) => Some(-1),
         Err(_) => None,
     }
 }

@@ -334,7 +334,8 @@ Root is not enough. The gate is TCC, not the account. A group delete is not gate
 still works as root.
 
 - **From Terminal at the Mac's screen**, macOS asks once: "Terminal would like to administer your computer". After
-  Allow, the delete works. The grant then belongs to Terminal.
+  Allow, the delete works. The uninstall says this before the first delete, and waits for the click. On the M6 (macOS
+  27.3, 2026-12-27) macOS asked again at the uninstall, 18 minutes after an Allow for the same Terminal.
 - **Over ssh**, there is no screen for the prompt, and macOS refuses (`eDSPermissionError`, -14120).
 - **From a LaunchDaemon** it can never be granted. So helperd has no working `uninstall` verb, and the dashboard
   cannot uninstall.
@@ -386,12 +387,10 @@ Install:
 
 Uninstall:
 
-- The console delete was tested with one `dscl` command in Terminal at the Mac's screen. The full uninstall script
-  was not run from the console.
-- Screen Sharing is not tested. It is the same login session, so it should behave the same.
+- The full uninstall ran in Terminal on a real M6 with macOS 27.3 (2026-12-27, `--purge --yes`), with Allow clicked by
+  Screen Sharing: exit 0, no account left, also with Mes's iMessage VM running.
 - Not tested: a grant of Full Disk Access to Terminal or to remote users, a pkg opened in Installer.app, and a PPPC
   profile from an MDM. It is not verified that Full Disk Access covers this right.
-- `--purge` is not run on a real Mac. It ran in a VM.
 - **A partial account delete, then a reboot.** When macOS deletes one role user and refuses the next, the run stops
   and does not load the daemon whose user is gone. Its plist stays, so after a reboot launchd retries it every 10 s
   until `sudo boldos uninstall` runs again at the screen. Nothing is lost.

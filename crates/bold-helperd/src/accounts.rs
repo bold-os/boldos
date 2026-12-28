@@ -14,12 +14,12 @@
 //! `test-dscl-user-guids`, `test-dscl-group-guids`: `name guid` lines), so a test can make the cases a macOS update
 //! makes.
 
-use crate::{exec, store, Config};
+use crate::{store, Config};
+use bold_host::accounts::{parse_ids, parse_pairs};
+pub use bold_host::AccountKind as Kind;
 use bold_proto::json::Value;
 use bold_proto::VerifyLine;
 use std::path::Path;
-use std::process::Command;
-use std::time::Duration;
 
 /// The local directory's users and groups: (name, id), and their GeneratedUIDs: (name, guid).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -62,92 +62,26 @@ impl Directory {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Kind {
-    #[default]
-    User,
-    Group,
-}
-
-impl Kind {
-    fn word(self) -> &'static str {
-        match self {
-            Kind::User => "user",
-            Kind::Group => "group",
-        }
-    }
-    fn id_key(self) -> &'static str {
-        match self {
-            Kind::User => "uid",
-            Kind::Group => "gid",
-        }
-    }
-    fn dscl_path(self) -> (&'static str, &'static str) {
-        match self {
-            Kind::User => ("/Users", "UniqueID"),
-            Kind::Group => ("/Groups", "PrimaryGroupID"),
-        }
-    }
-    fn test_file(self) -> &'static str {
-        match self {
-            Kind::User => "test-dscl-users",
-            Kind::Group => "test-dscl-groups",
-        }
-    }
-    fn test_guid_file(self) -> &'static str {
-        match self {
-            Kind::User => "test-dscl-user-guids",
-            Kind::Group => "test-dscl-group-guids",
-        }
+fn word(kind: Kind) -> &'static str {
+    match kind {
+        Kind::User => "user",
+        Kind::Group => "group",
     }
 }
 
-/// `name id` lines (dscl's `-list <path> <key>` output, or a test file). A line whose last word is not an id that
-/// fits u32 (`nobody` is -2) is skipped.
-pub fn parse_list(text: &str) -> Vec<(String, u32)> {
-    parse_pairs(text)
-        .into_iter()
-        .filter_map(|(n, v)| Some((n, v.parse::<u32>().ok()?)))
-        .collect()
+fn id_key(kind: Kind) -> &'static str {
+    match kind {
+        Kind::User => "uid",
+        Kind::Group => "gid",
+    }
 }
 
-/// `name value` lines: the first and the last word. A line of one word (an account without the key) is skipped.
-fn parse_pairs(text: &str) -> Vec<(String, String)> {
-    text.lines()
-        .filter_map(|l| {
-            let w: Vec<&str> = l.split_whitespace().collect();
-            if w.len() < 2 {
-                return None;
-            }
-            Some((w[0].to_string(), w[w.len() - 1].to_string()))
-        })
-        .collect()
-}
-
-/// One `dscl . -list <path> <key>`: its text, or Err when it failed, was cut at the cap, or answered nothing.
-fn dscl_list(cfg: &Config, path: &str, key: &str) -> Result<String, String> {
-    let mut cmd = Command::new(&cfg.dscl);
-    cmd.args([".", "-list", path, key]);
-    let o = exec::run_command(cmd, Duration::from_secs(30));
-    if !o.success() {
-        return Err(format!(
-            "dscl . -list {path} {key}: {} {}",
-            o.why(),
-            o.stderr_tail()
-        ));
+/// The files that a test rig has in place of the directory: `name id` lines, and `name guid` lines.
+fn test_files(kind: Kind) -> (&'static str, &'static str) {
+    match kind {
+        Kind::User => ("test-dscl-users", "test-dscl-user-guids"),
+        Kind::Group => ("test-dscl-groups", "test-dscl-group-guids"),
     }
-    // A cut listing is a part of the directory, not all of it.
-    if o.cut() {
-        return Err(format!(
-            "dscl . -list {path} {key}: the answer was cut: {}",
-            o.why()
-        ));
-    }
-    // A real directory always has root and wheel: an empty answer proves nothing.
-    if parse_pairs(&o.stdout).is_empty() {
-        return Err(format!("dscl . -list {path} {key} answered nothing"));
-    }
-    Ok(o.stdout)
 }
 
 fn no_dscl(cfg: &Config) -> Result<bool, String> {
@@ -162,22 +96,20 @@ fn no_dscl(cfg: &Config) -> Result<bool, String> {
 
 fn read_kind(cfg: &Config, kind: Kind) -> Result<Vec<(String, u32)>, String> {
     if no_dscl(cfg)? {
-        return Ok(parse_list(
-            &std::fs::read_to_string(cfg.state.join(kind.test_file())).unwrap_or_default(),
+        return Ok(parse_ids(
+            &std::fs::read_to_string(cfg.state.join(test_files(kind).0)).unwrap_or_default(),
         ));
     }
-    let (path, key) = kind.dscl_path();
-    Ok(parse_list(&dscl_list(cfg, path, key)?))
+    bold_host::accounts::ids(&cfg.dscl, kind)
 }
 
 fn read_guids(cfg: &Config, kind: Kind) -> Result<Vec<(String, String)>, String> {
     if no_dscl(cfg)? {
         return Ok(parse_pairs(
-            &std::fs::read_to_string(cfg.state.join(kind.test_guid_file())).unwrap_or_default(),
+            &std::fs::read_to_string(cfg.state.join(test_files(kind).1)).unwrap_or_default(),
         ));
     }
-    let (path, _) = kind.dscl_path();
-    Ok(parse_pairs(&dscl_list(cfg, path, "GeneratedUID")?))
+    bold_host::accounts::guids(&cfg.dscl, kind)
 }
 
 /// The local directory, users and groups.
@@ -243,18 +175,18 @@ pub fn recorded(state: &Path) -> (Vec<Account>, Vec<(String, String)>) {
                 continue;
             }
         };
-        if r.str_of("kind").as_deref() != Some(kind.word())
+        if r.str_of("kind").as_deref() != Some(word(kind))
             || r.str_of("id").as_deref() != Some(want.as_str())
         {
-            bad.push((f, format!("not the {} receipt of {want}", kind.word())));
+            bad.push((f, format!("not the {} receipt of {want}", word(kind))));
             continue;
         }
-        let id = match r.field(kind.id_key()) {
+        let id = match r.field(id_key(kind)) {
             None => None,
             Some(v) => match v.as_i64().and_then(|n| u32::try_from(n).ok()) {
                 Some(i) => Some(i),
                 None => {
-                    bad.push((f, format!("its {} is not an id", kind.id_key())));
+                    bad.push((f, format!("its {} is not an id", id_key(kind))));
                     continue;
                 }
             },
@@ -268,7 +200,7 @@ pub fn recorded(state: &Path) -> (Vec<Account>, Vec<(String, String)>) {
             pool: r.field("pool").and_then(Value::as_bool) == Some(true),
         });
     }
-    out.sort_by(|a, b| (a.kind.word(), &a.name).cmp(&(b.kind.word(), &b.name)));
+    out.sort_by(|a, b| (word(a.kind), &a.name).cmp(&(word(b.kind), &b.name)));
     bad.sort();
     (out, bad)
 }
@@ -285,8 +217,8 @@ pub(crate) const WHY: &str = "a macOS update can add its own hidden accounts; tw
 
 /// The verify line of one account against the directory. Pure.
 pub fn line(a: &Account, dir: &Directory) -> VerifyLine {
-    let word = a.kind.word();
-    let key = a.kind.id_key();
+    let word = word(a.kind);
+    let key = id_key(a.kind);
     let fix = if a.pool { FIX_POOL } else { FIX };
     let mut l = VerifyLine {
         module: "accounts".into(),
@@ -407,14 +339,6 @@ mod tests {
             baseline: Some("created".into()),
             ..Default::default()
         }
-    }
-
-    #[test]
-    fn dscl_list_output_parses_and_skips_negative_ids() {
-        let l = parse_list(
-            "_boldsvc                 900\nnobody                   -2\nroot 0\nnokey\n\n",
-        );
-        assert_eq!(l, vec![("_boldsvc".into(), 900), ("root".into(), 0)]);
     }
 
     #[test]

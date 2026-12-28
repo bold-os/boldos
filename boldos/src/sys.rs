@@ -8,10 +8,10 @@
 //! - One precondition the compiler does not see: `take_inherited` closes a raw fd number through nix's safe `close`.
 
 pub use bold_sys::{
-    alive, catch, caught, comm_of, exe_path, exec_spawn, group_alive, load1, local_tm, mem_avail, own_pgid, pbi_flags, ppid_of, proc_argv, proc_table, responsible_pid, rss_bytes, send_signal, start_time_us, swap_usage, sysctl_int, sysctl_raw, usage, vm_pressure_level, ExecErr, MemAvail, ProcRow, SIGCONT, SIGHUP, SIGINT, SIGKILL, SIGSTOP, SIGTERM,
+    alive, catch, caught, comm_of, exe_path, exec_spawn, group_alive, load1, local_tm, mem_avail, own_pgid, pbi_flags, ppid_of, proc_argv, proc_table, responsible_pid, rss_bytes, send_signal, start_time_us, swap_usage, sysctl_int, usage, vm_pressure_level, ExecErr, MemAvail, ProcRow, SIGCONT, SIGHUP, SIGINT, SIGKILL, SIGSTOP, SIGTERM,
 };
 
-pub const O_NONBLOCK: i32 = 4;
+pub use nix::libc::O_NONBLOCK;
 
 pub fn parent_pid() -> i32 {
     std::os::unix::process::parent_id() as i32
@@ -49,27 +49,8 @@ pub fn ncpu() -> usize {
 
 
 
-/// `kern.bootsessionuuid`, the boot key of every event (docs/history/logging-design.md section 4.6).
-pub fn boot_session() -> Option<String> {
-    let mut b = [0u8; 64];
-    let n = sysctl_raw("kern.bootsessionuuid", &mut b)?;
-    let t = String::from_utf8_lossy(&b[..n]).trim_end_matches('\0').trim().to_string();
-    (!t.is_empty()).then_some(t)
-}
-
-
-/// kern.boottime as ms since the epoch.
-pub fn boot_time_ms() -> Option<f64> {
-    // struct timeval on arm64 and x86_64: i64 seconds, i32 microseconds, 4 bytes of padding.
-    let mut b = [0u8; 16];
-    if sysctl_raw("kern.boottime", &mut b)? != 16 {
-        return None;
-    }
-    let sec = i64::from_ne_bytes(b[..8].try_into().ok()?);
-    let usec = i32::from_ne_bytes(b[8..12].try_into().ok()?);
-    (sec > 0).then(|| sec as f64 * 1000.0 + f64::from(usec) / 1000.0)
-}
-
+/// The boot key of every event (docs/history/logging-design.md section 4.6), and when it began.
+pub use bold_sys::{boot_session, boot_time_ms};
 
 /// Local wall time → Unix seconds, for tests (replaced mktime(3) on 2026-12-20): the UTC seconds of the same
 /// fields, less the zone offset `local_tm` reports there. The

@@ -102,10 +102,13 @@ Machine-written files are JSON. `module.toml` and the app manifests are TOML and
 | The lifeboat | `docs/parts/lifeboat.md` |
 | Admission before heavy work (`room`, `slot`) | `docs/parts/room.md` |
 | Who holds which port (`ports`) | `docs/parts/ports.md` |
+| What each Mac is for, and which one fits a job (`compute`) | `docs/parts/compute.md` |
 | A command of the owner that stays up (`keep`) | `docs/parts/keep.md` |
 | VM slots: the two macOS guests; the limits of OrbStack and Colima (`vm`) | `docs/parts/vm.md` |
 | Modules and the survival test | `docs/parts/modules.md` |
 | SSH logins with keys only (opt-in) | `docs/parts/ssh-keys.md` |
+| Warn the agents at a low charge, and sleep at 5% (laptops; a row of the root supervisor tree) | `docs/parts/low-battery.md` |
+| Parts of macOS that the owner turns off (`services`) | `docs/parts/services.md` |
 | Watch for a lost network (off by default; a row of the root supervisor tree) | `docs/parts/net.md` |
 | Needs and preferences | `docs/parts/needs.md` |
 | Apps and models | `docs/parts/apps.md` |
@@ -140,6 +143,7 @@ Machine-written files are JSON. `module.toml` and the app manifests are TOML and
 | `crates/bold-cpu` | The CPU ledger: the `bold-cpu` daemon, with its storm posture, and its sample, report and since-boot commands; `boldos cpu` links it (`docs/parts/cpu.md`). |
 | `crates/bold-guestlink` | The guest link daemon: the host's hint into a guest VM, the guest lifeboat's report back (`docs/parts/guestlink.md`). |
 | `crates/bold-canary`, `crates/bold-launch`, `crates/bold-sys`, `crates/bold-fuzz` | The model probe, the launcher, the audited system calls, the fuzz targets. |
+| `crates/bold-host` | What BoldOS asks macOS through its tools: the programs that run, the files and ports they hold. Another system gets a folder beside `macos/` (`docs/plans/2026-12-27-any-hardware.md`). |
 | `vendor/s6`, `vendor/boldos-crates` | Pinned third-party code, so a build needs no network. |
 
 ## Limits

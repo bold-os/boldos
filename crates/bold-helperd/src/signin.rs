@@ -16,7 +16,6 @@ use bold_proto::json::{self, arr, b, obj, s, Value};
 use bold_proto::launchagent::{no_session, xml};
 use bold_proto::paths::{SIGNIN_LABEL, SIGNIN_SOCKET_NAME};
 use bold_proto::{Envelope, ExitCode};
-use nix::sys::socket::{getsockopt, sockopt::LocalPeerPid};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{chown, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -56,7 +55,7 @@ pub fn login_uid(pid: i32, look: &dyn Fn(i32) -> Option<(i32, u32)>) -> Option<u
 /// the owner's, so that person is refused. The dashboard's proof is the owner's passphrase, not this.
 pub fn from_the_owner(ctx: &Ctx, conn: &UnixStream) -> bool {
     let look = |p: i32| Some((bold_sys::ppid_of(p)?, bold_sys::identity(p)?.1));
-    let who = getsockopt(conn, LocalPeerPid)
+    let who = bold_sys::peer_pid(conn)
         .ok()
         .and_then(|p| login_uid(p, &look));
     who.is_some() && who == ctx.cfg.owner_uid
@@ -172,9 +171,7 @@ fn accept(l: &UnixListener, bin: &Path) -> Option<UnixStream> {
     while Instant::now() < until {
         match l.accept() {
             Ok((c, _)) => {
-                let exe = getsockopt(&c, LocalPeerPid)
-                    .ok()
-                    .and_then(bold_sys::exe_path);
+                let exe = bold_sys::peer_pid(&c).ok().and_then(bold_sys::exe_path);
                 if exe.is_some_and(|e| Path::new(&e) == bin) {
                     return Some(c);
                 }

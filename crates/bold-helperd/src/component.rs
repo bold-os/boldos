@@ -980,15 +980,10 @@ fn place(
     Ok((payload, r))
 }
 
-/// Does any process run from `dir`? `ps -axww -o comm=` gives each process's executable path.
+/// Does any process run from `dir`? Err when that is not known.
 pub fn in_use(cfg: &Config, dir: &Path) -> Result<bool, String> {
-    let o = tool(&cfg.ps, &["-axww", "-o", "comm="]);
-    if !o.whole() {
-        return Err(format!("ps {}", o.why()));
-    }
-    Ok(o.stdout
-        .lines()
-        .any(|l| Path::new(l.trim()).starts_with(dir)))
+    let programs = bold_host::procs::programs(&cfg.ps, TOOL_TIMEOUT)?;
+    Ok(programs.iter().any(|p| Path::new(p).starts_with(dir)))
 }
 
 /// Remove an installed component and its receipt.

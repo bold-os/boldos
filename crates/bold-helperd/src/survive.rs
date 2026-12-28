@@ -89,15 +89,7 @@ pub fn state_hash(i: &HashInput<'_>) -> String {
 
 /// `sw_vers -buildVersion`, or `unknown` when it does not run.
 pub fn macos_build(cfg: &Config) -> String {
-    let mut c = Command::new(&cfg.sw_vers);
-    c.arg("-buildVersion");
-    let o = exec::run_command(c, Duration::from_secs(10));
-    let t = o.stdout.trim();
-    if o.success() && !t.is_empty() {
-        t.to_string()
-    } else {
-        "unknown".to_string()
-    }
+    bold_host::system::build(&cfg.sw_vers).unwrap_or_else(|| "unknown".to_string())
 }
 
 /// The installed release: `<boldos_root>/current/VERSION`, else this binary's version.

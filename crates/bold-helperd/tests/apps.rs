@@ -191,7 +191,7 @@ impl Rig {
             &root.join("fake-sup"),
             &FAKE_SUP.replace("@R@", &r.to_string()),
         );
-        script(&root.join("fake-ps"), "exit 0\n");
+        script(&root.join("fake-ps"), "echo /sbin/launchd\n");
         let mut cfg = Config::under(&root, Path::new("/nonexistent"));
         cfg.test_mode = true;
         cfg.catalog = root.join("catalog");

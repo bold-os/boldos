@@ -168,8 +168,9 @@ fn url_ok(u: &str) -> bool {
 /// Is the package at `url` for this kind of Mac, by its name? A release for Intel Macs is `BoldOS-<v>-intel.pkg`
 /// (docs/parts/intel.md). An Apple silicon Mac refuses an Intel package, and an Intel
 /// Mac takes nothing else. preinstall refuses the wrong one too: this check comes before the download.
-fn for_this_mac(url: &str) -> bool {
-    url.ends_with("-intel.pkg") == cfg!(target_arch = "x86_64")
+/// No package fits another system: a system gets its own feed and its own ending before it gets an update.
+fn fits(url: &str, os: &str, arch: &str) -> bool {
+    os == "macos" && url.ends_with("-intel.pkg") == (arch == "x86_64")
 }
 
 fn keys_ok(v: &Value, rec: &Rec, what: &str) -> Result<(), String> {
@@ -280,9 +281,9 @@ fn release(v: &Value, i: usize) -> Result<Release, String> {
         .ok_or_else(|| format!("{what}: version is not MAJOR.MINOR.PATCH"))?;
     let url = v.str_of("url").filter(|u| url_ok(u));
     let url = url.ok_or_else(|| format!("{what}: url must be one https:// URL"))?;
-    if !for_this_mac(&url) {
+    if !fits(&url, std::env::consts::OS, std::env::consts::ARCH) {
         return Err(format!(
-            "{what}: the package is for another kind of Mac (Intel or Apple silicon)"
+            "{what}: the package is for another kind of machine (Intel or Apple silicon Mac)"
         ));
     }
     let (sha256, size) = blob_fields(v, &what)?;
@@ -735,6 +736,24 @@ mod tests {
             r#"{{"format":"boldos.feed/1","channel":"stable","generated_at":1,"expires_at":2,"releases":[{}]}}"#,
             rel.join(",")
         )
+    }
+
+    #[test]
+    fn a_package_fits_one_kind_of_machine() {
+        let (arm, intel) = (
+            "https://x.y/BoldOS-1.0.0.pkg",
+            "https://x.y/BoldOS-1.0.0-intel.pkg",
+        );
+        assert!(fits(arm, "macos", "aarch64") && !fits(intel, "macos", "aarch64"));
+        assert!(fits(intel, "macos", "x86_64") && !fits(arm, "macos", "x86_64"));
+        for os in ["linux", "windows", "ios"] {
+            for arch in ["aarch64", "x86_64"] {
+                assert!(
+                    !fits(arm, os, arch) && !fits(intel, os, arch),
+                    "{os} {arch}"
+                );
+            }
+        }
     }
 
     #[test]

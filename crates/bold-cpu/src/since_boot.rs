@@ -117,12 +117,9 @@ pub fn run(top_members: usize) -> Result<SinceBoot, String> {
     ))
 }
 
-/// When the Mac booted, in seconds since 1970 (`kern.boottime` is a `struct timeval`: seconds first, 64 bits).
+/// When the computer booted, in whole seconds since 1970.
 pub fn boot_secs() -> Option<f64> {
-    let mut b = [0u8; 16];
-    let n = bold_sys::sysctl_raw("kern.boottime", &mut b)?;
-    let sec = i64::from_ne_bytes(b.get(..8)?.try_into().ok()?);
-    (n >= 8 && sec > 0).then_some(sec as f64)
+    bold_sys::boot_time_ms().map(|ms| (ms / 1000.0).floor())
 }
 
 impl SinceBoot {

@@ -12,7 +12,7 @@
 ## Never the wrong package
 
 1. Each package names its own feed (`share/anchor/feed_url`). `build-pkg` takes only `feed-intel.json` for the Intel package, and never for the other.
-2. helperd refuses a feed whose package is for the other kind of Mac, by the end of its name (`feed.rs`, `for_this_mac`), before any download.
+2. helperd refuses a feed whose package is for the other kind of Mac, by the end of its name (`feed.rs`, `fits`), before any download.
 3. `preinstall` compares the Mac with `PKG_ARCH` in the package's own `names.sh`, and changes nothing when it refuses.
 
 `publish-layout` takes no name with `-intel`, so the Intel package cannot be published by the usual way. That is on purpose until a real Mac has run it.

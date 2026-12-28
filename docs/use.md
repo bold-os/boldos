@@ -81,12 +81,14 @@ feed". It was not run on a real Mac.
 | Let an agent approve for you | `sudo boldos approval delegate add <name>`, `sudo boldos approval delegate remove <name>` |
 | Keep a command of yours running, also after a restart | `boldos keep add <name> -- <command>`, `boldos keep` |
 | Let SSH take keys only, no passwords (off until you turn it on) | `boldos prefs set module.ssh-keys on`, then `boldos module repair ssh-keys` (`docs/parts/ssh-keys.md`) |
+| Turn off Siri, Handoff, AirDrop or the reports to Apple | `boldos prefs set services.siri off` (or `handoff`, `airdrop`, `reports`), then `boldos plan` and apply (`docs/parts/services.md`) |
 | See whether this Mac is online, and if not, whether its own link is broken | `boldos net run --once`; `boldos prefs set net.repair dry`, then `boldos plan` and apply, looks every two minutes and writes it down; a MacBook also needs `boldos prefs set laptop.use stationary` (`docs/parts/net.md`) |
 | List and run plugins | `boldos plugin`, `boldos plugin <id>` |
 | See the tokens and cost of your agents (opt-in: `boldos prefs set module.tokens on`) | `boldos tokens scan`, then `boldos tokens` |
 | See how many watts and kWh this Mac uses, and what that costs (on by default) | `boldos energy` |
 | See which app drew the energy, and any app that draws far over its usual (noted only, nothing is done about it) | `boldos energy apps`, `boldos energy apps --hours 168`; `boldos prefs set energy.hogs on` starts the noting |
 | See the battery charge and why it charges or not (laptop only). BoldOS also tries to hold a plugged-in MacBook at 80%, but no run on a real MacBook has shown that it works (`docs/parts/battery.md`) | `boldos battery`, `boldos prefs set battery.limit 85` |
+| Choose the charge at which a laptop goes to sleep (5%), or stop the warnings that agents get at 20% and 10% (on by default) | `boldos prefs set battery.sleep-at 8`, `boldos prefs set battery.low off` (`docs/parts/low-battery.md`) |
 | See the consent prompts (TCC) that wait on the screen, who asked, how each was answered, and the programs TCC refuses (off by default) | `boldos tcc`, `boldos tcc --hours 72`, `boldos verify tcc`; `boldos prefs set tcc.watch on`, then `boldos plan` and apply, starts the watcher |
 | Read a prompt on the screen (its text and buttons) and press one of its buttons from a shell | `boldos tcc screen`, then the `boldos tcc press ...` line it prints (a button that can give something away needs `--grant`); `bold-prompt` needs the Accessibility grant once |
 | See Apple's pop-up "Your Apple Account is being used to sign in" on this Mac's screen, and answer it | `boldos apple signin`, then the `sudo boldos apple signin allow` or `deny` line it prints; or "Apple sign-in" on the dashboard (`docs/parts/signin.md`) |
@@ -258,8 +260,11 @@ Detail: `docs/parts/disk.md`.
 - `boldos browser run -- <command>` gives a web test a headless browser with an empty profile and deletes it after.
 
 - `boldos ports` shows which program holds which port. `boldos ports 3000` shows one port.
+- `boldos compute where --kind soak` says which of your Macs fits a job, and what excludes each other one. You write a short
+  sheet for each Mac first.
 
-Detail: `docs/parts/room.md`, `docs/parts/sim.md`, `docs/parts/browser.md`, `docs/parts/ports.md`.
+Detail: `docs/parts/room.md`, `docs/parts/sim.md`, `docs/parts/browser.md`, `docs/parts/ports.md`,
+`docs/parts/compute.md`.
 
 ## When the Mac is under pressure
 

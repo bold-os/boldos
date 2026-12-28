@@ -1,0 +1,26 @@
+# The one supervisor row (row.json). It is in the ROOT supervisor tree (docs/parts/supervisor.md, "The root tree"): macOS lets only
+# root, or the person at the screen, put the Mac to sleep. helperd merges it into root.json and reloads the root supervisor.
+name = "low-battery"
+summary = "Warn at a low charge: when the battery of a laptop falls past 20% and 10%, also behind a charger that gives less than the Mac uses, a row of the root supervisor tree tells every live agent-deck session, with the time that is left. At 5% it puts the Mac to sleep, when nobody is using it. `boldos prefs set battery.low off` stops both, `boldos prefs set battery.sleep-at off` stops the sleep."
+presets = ["server", "shared", "personal"]
+profiles = ["appliance"]          # its row is in the root supervisor tree, which only the appliance has (docs/parts/profiles.md)
+platforms = ["macos"]
+chassis = ["laptop"]
+changes = "none"                 # no OS setting changes: it adds one root-tree row and a data folder of BoldOS's own: Tier 1
+lockout_risk = false
+registry_fragment = true         # apply writes registry/root.d/low-battery.json; helperd rebuilds the root tree's registry after a commit
+row_switch = "battery.low"       # with this preference off, plan and setup do not add the row
+registry_tree = "root"
+
+[grants]
+root = true        # the fragment is root-owned (helperd refuses any other), and pmset sleepnow needs root or the person at the screen
+
+[footprint]
+files = ["{state}/registry/root.d/low-battery.json", "/var/boldos-root/low-battery"]
+plists = []
+
+[commands]
+apply = "apply.sh"
+verify = "verify.sh"
+remove = "remove.sh"
+plan = "plan.sh"

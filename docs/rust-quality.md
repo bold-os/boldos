@@ -24,6 +24,9 @@ when the one change since the nearest gated commit is `catalog/components.json` 
 - Never run `cargo fmt` on the whole tree: the supervisor crate (`boldos/`) is not format-clean. Run
   `cargo fmt --check` for the crates that `scripts/ci.sh` lists.
 - `scripts/structure.mts` refuses a ring of modules that import each other, and a `pub` item that only a test names.
+- `scripts/platform-boundary.mts` counts the macOS words in product code outside `crates/bold-sys`, `crates/bold-host` and `macos/`
+  or `darwin/` folders. A count may only fall; after a fall run it with `--lower`. A signal, open flag or errno written as a
+  number is refused everywhere. A green count does not prove that code is portable: it finds only the words that it knows.
   What stays is in its `ALLOWED` list with the reason; an entry that is no longer needed fails too. When you break or
   shrink one of the rings there, change its entry in the same commit.
 - The toolchain is pinned in `rust-toolchain.toml` (rustup reads it for every cargo run here). A fresh box needs
@@ -35,8 +38,8 @@ when the one change since the nearest gated commit is `catalog/components.json` 
 ## Unsafe code
 
 - All new code is safe Rust. No new `unsafe`, `extern "C"` or `static mut`.
-- `unsafe` may live in one file only: `crates/bold-sys/src/lib.rs`. It holds the one `allow(unsafe_code)` of the
-  crate. Every other workspace member forbids unsafe code, `boldos` too since 2026-12-20 (its calls moved to
+- `unsafe` may live in one crate only, `crates/bold-sys`: `posix.rs` has the calls of each Unix, `darwin.rs` those of macOS and iOS.
+  `src/lib.rs` holds the one `allow(unsafe_code)` of the crate. Every other workspace member forbids unsafe code, `boldos` too since 2026-12-20 (its calls moved to
   bold-sys; `posix_spawn` and signal(3) go through nix). bold-sys depends on rustix and nix and declares only what
   they lack. It is not a fork of either.
 - bold-sys has a site list, `crates/bold-sys/unsafe-sites.txt`. `scripts/rust-safety.sh` counts the sites as tokens

@@ -806,6 +806,41 @@ expect "missing remove script: exit 3, the receipt stays, the last line names th
 expect "missing remove script: its saved prior values stay with its receipt; another module's go (negative control)" sh -c "
   [ -f '$AS/modules/ghost/prior' ] && [ ! -e '$AS/modules/gone' ]"
 
+# A remove that cannot read a setting of the owner now (exit 75) does not stop the run half-way: the receipt and the saved values
+# stay, the next module's remove runs, and the end says so (exit 3). Any other failure stops it, as before.
+for code in 75 1; do
+  fresh_install
+  for m in later first; do
+    d="$DR/Library/BoldOS/current/modules/$m"; mkdir -p "$d" "$AS/modules/$m"; echo prior > "$AS/modules/$m/prior"
+    printf '{"name":"%s","commands":{"remove":"remove.sh"}}\n' "$m" > "$d/module.json"; printf 'echo ran > "%s/%s.ran"\n' "$T" "$m" > "$d/remove.sh"
+    printf '{"v":1,"kind":"module","id":"%s","ts":"2026-12-10T00:00:00.000Z","by":"test","seq":%s}\n' "$m" "$([ $m = first ] && echo 902 || echo 901)" > "$AS/receipts/module-$m.json"
+  done
+  echo "exit $code" > "$DR/Library/BoldOS/current/modules/first/remove.sh"; rm -f "$T/later.ran"
+  cp "$SCRIPTS/uninstall" "$SCRIPTS/lib.sh" "$SCRIPTS/names.sh" "$DR/Library/BoldOS/releases/9.9.9/libexec/"
+  out=$(BOLD_TEST_STOP_WAIT=1 sh "$DR/Library/BoldOS/releases/9.9.9/libexec/uninstall" 2>&1); rc=$?
+  if [ $code = 75 ]; then
+    expect "a remove with exit 75: the run goes on to its end (exit 3), and keeps that module's receipt and values only" sh -c "
+      [ $rc -eq 3 ] && [ -f '$T/later.ran' ] && [ ! -d '$DR/Library/BoldOS' ] && [ -f '$AS/receipts/module-first.json' ] &&
+      [ -f '$AS/modules/first/prior' ] && [ ! -e '$AS/receipts/module-later.json' ] && [ ! -e '$AS/modules/later' ] &&
+      printf '%s\n' \"\$1\" | tail -n 1 | grep -qx 'left: module first (some settings not put back)'" _ "$out"
+    expect "and it says what to do, not that a script was missing" sh -c "
+      printf '%s\n' \"\$1\" | grep -q '^To put them back: .*install BoldOS again, then run sudo boldos uninstall' && ! printf '%s\n' \"\$1\" | grep -q 'no remove script'" _ "$out"
+    # What it says works: a new install, and the same module's remove runs again.
+    make_payload 9.9.9; pre && post; d="$DR/Library/BoldOS/current/modules/first"; mkdir -p "$d"
+    printf '{"name":"first","commands":{"remove":"remove.sh"}}\n' > "$d/module.json"; printf 'cp "$BOLD_STATE/modules/first/prior" "%s/first.prior"\n' "$T" > "$d/remove.sh"
+    cp "$SCRIPTS/uninstall" "$SCRIPTS/lib.sh" "$SCRIPTS/names.sh" "$DR/Library/BoldOS/releases/9.9.9/libexec/"
+    BOLD_TEST_STOP_WAIT=1 sh "$DR/Library/BoldOS/releases/9.9.9/libexec/uninstall" >/dev/null 2>&1; rc=$?
+    expect "a new install and uninstall puts them back" sh -c "[ $rc -eq 0 ] && [ \"\$(cat '$T/first.prior')\" = prior ] && [ ! -e '$AS/receipts' ]"
+  else
+    expect "a remove with exit 1 stops the run (control)" sh -c "[ $rc -eq 1 ] && [ ! -e '$T/later.ran' ] && [ -f '$AS/receipts/module-first.json' ]"
+    # The run before kept a module and then stopped: this run's own result counts.
+    echo module-first > "$AS/receipts/.kept"; cp "$AS/receipts/.kept" "$AS/receipts/.kept-unread"
+    echo "exit 0" > "$DR/Library/BoldOS/current/modules/first/remove.sh"
+    BOLD_TEST_STOP_WAIT=1 sh "$DR/Library/BoldOS/releases/9.9.9/libexec/uninstall" >/dev/null 2>&1; rc=$?
+    expect "the next run after a stop does not say that a module is left when it is not" sh -c "[ $rc -eq 0 ] && [ ! -e '$AS/receipts' ]"
+  fi
+done
+
 # A verify_only module has no remove script and changed nothing: its receipt just goes (an earlier `module repair` left it).
 fresh_install
 d="$DR/Library/BoldOS/current/modules/look"; mkdir -p "$d"

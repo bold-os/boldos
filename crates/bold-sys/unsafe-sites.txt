@@ -34,6 +34,9 @@
 # user (boldos/src/cred.rs): nix and rustix have no setgroups on Apple targets, and std's `CommandExt::uid` leaves gid 0
 # on macOS. The declaration is the libc crate's, through nix, so no declaration line changes. The owner: "Yes fine in
 # bold-sys". WORKSPACE_MAX 35 -> 36.
-src/lib.rs unsafe-block 20
-src/lib.rs extern-decl 15
-src/lib.rs extern-fn 1
+# 2026-12-27: the same 36 sites, now in two files: posix.rs (each Unix) and darwin.rs (macOS and iOS).
+src/darwin.rs unsafe-block 16
+src/darwin.rs extern-decl 14
+src/posix.rs unsafe-block 4
+src/posix.rs extern-decl 1
+src/posix.rs extern-fn 1

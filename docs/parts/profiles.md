@@ -18,7 +18,7 @@ the status document and of `decisions.json`, the `presets` key of `module.toml`,
 script (`PRESET` in `modules/lib/common.sh`) and the file `<state>/preset`.
 
 In `module.toml`, `profiles` is the list of install profiles that offer the module (`docs/parts/modules.md`):
-`modules/cpu`, `modules/battery`, `modules/net` and `modules/tcc` name `appliance`.
+`modules/cpu`, `modules/battery`, `modules/low-battery`, `modules/net` and `modules/tcc` name `appliance`.
 
 ## The personal preset
 

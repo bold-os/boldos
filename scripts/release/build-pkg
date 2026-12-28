@@ -104,7 +104,11 @@ echo "build-pkg: cargo build --release (jobs=$CARGO_BUILD_JOBS)"
 # The same commit gives the same bytes in every folder, so an update restarts only what changed. The remap: a panic
 # message names its source file, and without it that is this checkout's full path. -S (here and for Swift below): the
 # linker keeps no paths of the object files; their length went into each program's build ID (LC_UUID).
-BOLD_BUILD_VERSION="$VERSION" cargo build --release --config "build.rustflags=['--remap-path-prefix=$ROOT=/boldos','-Clink-arg=-Wl,-S']" ${TARGET:+--target "$TARGET"} --offline --locked -p boldos -p boldos-cli -p bold-helperd -p bold-web -p bold-canary -p boldos-app -p bold-launch -p bold-lifeboat -p bold-cpu
+# With the component rust-src installed, rustc names the standard library's files by their path in the home folder; without
+# it by /rustc/<commit>. The second remap makes both the same (check-no-home-path.sh refused the m5's build, 2026-12-27).
+RUST_SRC="$(rustc --print sysroot)/lib/rustlib/src/rust"; RUST_HASH=$(rustc -vV | sed -n 's/^commit-hash: //p')
+[ -n "$RUST_HASH" ] || { echo "build-pkg: rustc names no commit" >&2; exit 69; }
+BOLD_BUILD_VERSION="$VERSION" cargo build --release --config "build.rustflags=['--remap-path-prefix=$ROOT=/boldos','--remap-path-prefix=$RUST_SRC=/rustc/$RUST_HASH','-Clink-arg=-Wl,-S']" ${TARGET:+--target "$TARGET"} --offline --locked -p boldos -p boldos-cli -p bold-helperd -p bold-web -p bold-canary -p boldos-app -p bold-launch -p bold-lifeboat -p bold-cpu
 # Cargo's output folder: CARGO_TARGET_DIR when set (relative to the repo, as cargo reads it here), else target.
 TGT="${CARGO_TARGET_DIR:-target}/${TARGET:+$TARGET/}release"
 

@@ -12,6 +12,7 @@ mod approve;
 mod battery;
 mod browser;
 mod child;
+mod compute;
 mod cover;
 mod cpu;
 mod device;
@@ -25,6 +26,7 @@ mod hogs;
 mod job;
 mod keep;
 mod local;
+mod low_battery;
 mod mcp;
 mod net;
 mod package;
@@ -126,6 +128,10 @@ usage:
   boldos secret redact   stdin to stdout with vault values and known key patterns replaced
   boldos ports [PORT] [--json]   who listens on which TCP port, and an app's port that another program holds
   boldos room [--json]   may a heavy job start now? exit 0 yes (OK, LOW-DISK), 5 not now (WAIT, STOP, UNKNOWN)
+  boldos compute [--json] | boldos compute facts [--json]   each of your Macs: its sheet and what it measures now; this Mac only
+  boldos compute where --kind build|gate|test|vm-test|batch|release-test|rig|soak [--hours N] [--ram GB] [--disk GB]
+                [--needs sip-on,macos-27,...] [--json]   which Mac fits a job, best first, and what excludes each other one;
+                it starts nothing. Exit 5: none fits now (docs/parts/compute.md)
   boldos slot run [--mem GB] [--timeout 6h] -- CMD...   run CMD in a heavy-job slot; exits with CMD's code
   boldos slot [--json]   who holds the slots (pid, command name, since)
   boldos vm run [--app ID] [--timeout 10m] -- CMD...   run CMD (a VM) in one of the 2 macOS VM slots; exits with
@@ -151,6 +157,8 @@ usage:
                 docs/parts/energy.md). boldos energy run [--once] is the sampler; a supervisor row runs it
   boldos battery [--json]   the charge, why it charges or not, the method and Apple's own limit (docs/parts/battery.md).
                 boldos battery run [--once] is the controller; a row of the root supervisor tree runs it on a laptop
+                boldos battery low [--once] tells every agent session at 20% and 10%, also behind a charger that is too
+                weak, and sleeps at 5% (docs/parts/low-battery.md); a row runs it on each laptop
   boldos net run --once   one look at the network: is this Mac online, and if not, is it its own link (docs/parts/net.md).
                 boldos net run is the row that looks every two minutes (off by default: boldos prefs set net.repair dry)
   boldos cpu [--hours N | --days N] [--top N] [--resource cpu|io|lw|en|mem|churn|all] [--json]   which process, coalition or the kernel used the CPU of this Mac:
@@ -251,6 +259,8 @@ fn run(args: &[String], helper: &dyn Helper, out: &mut dyn Write, err: &mut dyn 
         // `vm shutdown SLOT` is the helperd verb `vm.shutdown` and goes the generic way below (docs/parts/vm.md).
         ["vm", "shutdown", ..] => {}
         ["vm", ..] => return vm::cmd(&args[1..], helper, out, err),
+        // What each Mac is for, and which one fits a job (docs/parts/compute.md).
+        ["compute", ..] if !help_asked => return compute::cmd(&args[1..], out, err),
         ["keep", ..] if !own_help => return keep::cmd(&args[1..], out, err),
         // The words after the id are the plugin's (docs/parts/plugins.md).
         ["plugin", ..] => return plugin::cmd(&args[1..], helper, out, err),
@@ -280,6 +290,8 @@ fn run(args: &[String], helper: &dyn Helper, out: &mut dyn Write, err: &mut dyn 
             return tcc_screen::cmd(&args[1..], out, err)
         }
         ["tcc", "run", ..] if !help_asked => return tcc::run(&args[2..], out, err),
+        // The warnings and the sleep at a low charge (docs/parts/low-battery.md).
+        ["battery", "low", ..] if !help_asked => return low_battery::run(&args[2..], out, err),
         // The controller (docs/parts/battery.md).
         ["battery", "run", ..] if !help_asked => return battery::run(&args[2..], out, err),
         // One look at the network, or the row that looks (docs/parts/net.md).
@@ -1369,6 +1381,7 @@ mod tests {
             "tcc screen --help",
             "tcc press -h",
             "battery run --help",
+            "battery low --help",
             "net run --help",
             "tokens scan --help",
             "tokens export -- --help",
@@ -1649,7 +1662,7 @@ mod tests {
         // Every `boldos ...` command the skill and its references show is a local command or a verb.
         let local = [
             "schema", "skill", "setup", "mcp", "events", "timeline", "slot", "vm", "sim",
-            "browser", "package", "keep",
+            "browser", "package", "keep", "compute",
         ];
         let secret_local = |w: &[String]| {
             w.len() >= 2 && w[0] == "secret" && secret::LOCAL.contains(&w[1].as_str())

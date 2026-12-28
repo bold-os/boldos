@@ -1,0 +1,19 @@
+[package]
+name = "bold-host"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "BoldOS's questions to the operating system that are no system call: which programs run, which files and ports they hold"
+license = "AGPL-3.0-only"
+
+# std and bold-proto (the runner of a child process, `exec`). A question that is one system call belongs in bold-sys.
+[dependencies]
+bold-proto = { path = "../bold-proto" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# A print macro panics when the write fails (a full disk, a closed pipe). Use bold_proto::quiet (logeln!, outln!).
+[lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"

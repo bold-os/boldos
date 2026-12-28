@@ -263,7 +263,7 @@ fn manifests_journals_and_tool_text() {
             });
             let _ = probe::launchd_pid(&t);
             let _ = survive::parse_boot_sec(&t);
-            let _ = bold_helperd::listeners::parse_lsof(&t);
+            let _ = bold_host::files::parse_listeners(&t);
             let Ok(v) = json::parse(&t) else {
                 return Ok("not json".into());
             };

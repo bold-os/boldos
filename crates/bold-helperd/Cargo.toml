@@ -19,6 +19,8 @@ bold-helper-core = { path = "../bold-helper-core" }
 # The process table (`kern.proc.all`), for the `lifeboat` verify line: is a root `bold-lifeboat` running? First-party,
 # safe API (the audited calls live in crates/bold-sys, shared with the supervisor and the lifeboat).
 bold-sys = { path = "../bold-sys" }
+# Which programs run, and which files and ports they hold (docs/plans/2026-12-27-any-hardware.md, section 3).
+bold-host = { path = "../bold-host" }
 # The lifeboat's own rules parser: helperd never arms a file the lifeboat would refuse; the swap reserve; the mlock
 # refusal text (crates/bold-lifeboat-contract, shared with bold-lifeboat).
 bold-lifeboat-contract = { path = "../bold-lifeboat-contract" }

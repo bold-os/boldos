@@ -2444,7 +2444,14 @@ mod tests {
             )
             .unwrap();
         }
-        // The chassis is out of the test: a laptop is `portable` by default, and a desktop has no battery module.
+        // A laptop is `portable` by default, so no Mac has `battery` here. `low-battery` is in the plan of each laptop.
+        let laptop = manifest::host_chassis() == "laptop";
+        let want = |rows: &[&str]| -> Vec<String> {
+            let mut v: Vec<String> = rows.iter().map(|r| r.to_string()).collect();
+            v.extend(laptop.then(|| "low-battery".to_string()));
+            v.sort();
+            v
+        };
         let planned = |preset: &str| -> Vec<String> {
             let o = make_plan(&ctx, &loaded, preset, None);
             let data = o.env.data.unwrap();
@@ -2453,17 +2460,21 @@ mod tests {
                 .filter_map(|m| m.str_of("name"))
                 .collect()
         };
-        assert_eq!(planned("server"), ["cpu", "energy"]);
-        assert_eq!(planned("shared"), ["cpu", "energy"]);
-        assert_eq!(planned("personal"), ["cpu"], "energy.measure is off there");
+        assert_eq!(planned("server"), want(&["cpu", "energy"]));
+        assert_eq!(planned("shared"), want(&["cpu", "energy"]));
+        assert_eq!(
+            planned("personal"),
+            want(&["cpu"]),
+            "energy.measure is off there"
+        );
         std::fs::write(
             ctx.cfg.state.join("decisions.json"),
             r#"{"v":1,"preset":"server","prefs":{"cpu.ledger":"off","tcc.watch":"on"}}"#,
         )
         .unwrap();
-        assert_eq!(planned("server"), ["energy", "tcc"]);
+        assert_eq!(planned("server"), want(&["energy", "tcc"]));
         std::fs::create_dir_all(ctx.cfg.state.join("receipts")).unwrap();
-        for m in ["energy", "tcc"] {
+        for m in ["energy", "low-battery", "tcc"] {
             let f = ctx.cfg.state.join(format!("receipts/module-{m}.json"));
             std::fs::write(f, "{}").unwrap();
         }

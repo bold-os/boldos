@@ -1,0 +1,19 @@
+name = "services"
+summary = "Parts of macOS that the owner can turn off: Siri, Handoff, AirDrop, and the reports to Apple. Each is a preference, `boldos prefs set services.siri off`; until then nothing changes. It uses Apple's own settings, because macOS does not let anybody stop its programs for good while System Integrity Protection is on."
+presets = ["server", "shared", "personal"]
+platforms = ["macos"]
+chassis = ["desktop", "laptop"]
+changes = "setting"              # it changes the owner's settings: Tier 2, a person approves
+lockout_risk = false             # no group touches input, screen sharing, the network or ssh (docs/parts/services.md)
+
+[grants]
+root = true        # the reports setting is root's; the owner's settings are written as the owner
+
+[footprint]
+files = ["{state}/modules/services/prior", "~/Library/Preferences/com.apple.assistant.support.plist", "~/Library/Preferences/com.apple.sharingd.plist", "~/Library/Preferences/ByHost/com.apple.coreservices.useractivityd.*.plist", "/Library/Application Support/CrashReporter/DiagnosticMessagesHistory.plist"]
+plists = []
+
+[commands]
+apply = "apply.sh"
+verify = "verify.sh"
+remove = "remove.sh"

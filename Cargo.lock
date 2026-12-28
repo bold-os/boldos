@@ -34,6 +34,7 @@ name = "bold-fuzz"
 version = "0.1.0"
 dependencies = [
  "bold-helperd",
+ "bold-host",
  "bold-proto",
  "bold-web",
 ]
@@ -63,11 +64,19 @@ version = "0.1.0"
 dependencies = [
  "bold-guestlink",
  "bold-helper-core",
+ "bold-host",
  "bold-lifeboat-contract",
  "bold-proto",
  "bold-sys",
  "dua-core",
  "nix",
+]
+
+[[package]]
+name = "bold-host"
+version = "0.1.0"
+dependencies = [
+ "bold-proto",
 ]
 
 [[package]]
@@ -92,6 +101,7 @@ version = "0.1.0"
 dependencies = [
  "bold-proto",
  "bold-sys",
+ "nix",
 ]
 
 [[package]]
@@ -139,6 +149,7 @@ dependencies = [
  "bold-cpu",
  "bold-fuzz",
  "bold-helperd",
+ "bold-host",
  "bold-lifeboat-contract",
  "bold-proto",
  "bold-sys",

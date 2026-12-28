@@ -25,8 +25,8 @@ not brands, and has no affiliate links. Each claim carries a tag:
   closed, as a server, is not tested. `[unverified]` (`docs/parts/modules.md`, "Presets and chassis")
 - **Restart after a power failure.** The `boot` module sets `autorestart` for the `server` preset and leaves it
   alone for the `shared` preset (`modules/boot/apply.sh`). `[code]` It does not read the chassis for that.
-- **The appliance profile ran on a real Mac with the `shared` and the `personal` preset.** `[tested]` The `server` preset
-  ran in macOS VMs. The workstation profile is not run on a real Mac (`docs/parts/profiles.md`).
+- **The appliance profile ran on a real Mac with each preset.** `[tested]` `shared` and `personal` run on two Macs. `server`
+  was set up on one real Mac (macOS 27.3, 2026-12-26), and `boldos verify` passed after a restart too. The workstation profile is not run on a real Mac (`docs/parts/profiles.md`).
 
 ## Memory (RAM) and local models
 

@@ -1310,7 +1310,7 @@ fn lan_state(ls: &[Listener], host: &str, port: i64) -> (String, bool, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::listeners::parse_lsof;
+    use bold_host::files::parse_listeners;
 
     /// Privilege review P1 (2026-12-14): helperd ran the first Tailscale CLI it found as root, from paths the owner can
     /// write (`/opt/homebrew/bin`, `/Applications`). Root only for a root-only chain; else the owner; else not at all.
@@ -1344,20 +1344,20 @@ mod tests {
 
     #[test]
     fn lsof_output_parses_per_process() {
-        let ls = parse_lsof(LSOF);
+        let ls = parse_listeners(LSOF);
         assert_eq!(ls.len(), 5);
         assert_eq!(ls[0].cmd, "ollama");
         assert_eq!(ls[0].user, "_boldsvc");
         assert_eq!(ls[3].host, "*");
         assert_eq!(ls[4].host, "[::1]");
-        assert!(parse_lsof("garbage\nn:x\nnnonsense").is_empty());
+        assert!(parse_listeners("garbage\nn:x\nnnonsense").is_empty());
     }
 
     #[test]
     fn only_a_boldos_listener_off_loopback_without_a_receipt_is_red() {
-        let ls = parse_lsof(LSOF);
+        let ls = parse_listeners(LSOF);
         assert!(dashboard_strangers(&ls).is_empty(), "bold-web itself");
-        let fake = parse_lsof("p7\ncnode\nLme\nn[::1]:8480\np8\ncbold-web\nLme\nn*:8480\n");
+        let fake = parse_listeners("p7\ncnode\nLme\nn[::1]:8480\np8\ncbold-web\nLme\nn*:8480\n");
         assert_eq!(
             names(&dashboard_strangers(&fake)),
             "node@[::1]:8480, bold-web@*:8480",
@@ -1382,7 +1382,7 @@ mod tests {
 
     #[test]
     fn a_lan_receipt_clears_only_its_own_address() {
-        let ls = parse_lsof(
+        let ls = parse_listeners(
             "p1\nbold-x\nL_boldsvc\nn192.168.1.5:11434\np2\ncollama\nL_boldsvc\nn*:11434\n",
         );
         let lan = [(11434u16, "192.168.1.5".to_string())];

@@ -945,9 +945,7 @@ fn git(gitx: &Path, home: &Path, dir: &Path, args: &[&str]) -> Option<String> {
 }
 
 const GIT_LIMIT: Duration = Duration::from_secs(30);
-const LSOF_LIMIT: Duration = Duration::from_secs(60);
-/// The output cap of a check and of the worker's answer. `ps` and `lsof` list the whole Mac: a cut list could miss a file
-/// in use, so a cut output is a failure.
+/// The output cap of a check and of the worker's answer.
 const CHECK_CAP: u64 = 64 << 20;
 
 /// yes, no or unknown.
@@ -1272,56 +1270,16 @@ const RUNS: &str = "runs:";
 /// The source of the in-use list (`in_use_list`; a fixed list in tests).
 type InUse<'a> = &'a dyn Fn() -> Result<Vec<String>, String>;
 
-/// `ps` or `lsof` for the in-use list, with a clean environment. In the C locale both print a non-ASCII letter as an
-/// escape, and no path would match it.
-fn lister(exe: &str, args: &[&str]) -> Command {
-    let mut c = Command::new(exe);
-    c.args(args)
-        .env_clear()
-        .env("PATH", exec::PATH)
-        .env("LC_CTYPE", "UTF-8");
-    c
-}
-
-/// Every other process's program and arguments (`ps`) and every open file the caller can see (`lsof`), one string each. Err
-/// when either fails: then nothing is deleted.
+/// Every other process's program and arguments, and every open file the caller can see, one string each. Err when either
+/// list is not whole: then nothing is deleted.
 pub fn in_use_list() -> Result<Vec<String>, String> {
-    let run = |exe: &str, args: &[&str], limit| -> Result<String, String> {
-        let o = exec::run_with(lister(exe, args), limit, quiet(CHECK_CAP));
-        if o.cut() {
-            Err(format!("{exe}: {}", o.why()))
-        } else if o.success() && !o.stdout.is_empty() {
-            Ok(o.stdout)
-        } else {
-            Err(format!("{exe} failed ({})", o.why()))
-        }
-    };
-    let ps = run(
-        "/bin/ps",
-        &["-axww", "-o", "pid=", "-o", "args="],
-        TOOL_LIMIT,
-    )?;
-    // `-b`: no stat, lstat or readlink of an open file (a wedged external volume would block it); the names come
-    // from the kernel's file tables.
-    let lsof = run(
-        "/usr/sbin/lsof",
-        &["-b", "-nP", "-w", "-F", "n"],
-        LSOF_LIMIT,
-    )?;
-    let exes = run("/bin/ps", &["-axww", "-o", "comm="], TOOL_LIMIT)?;
+    let (ps, lsof) = (Path::new("/bin/ps"), Path::new("/usr/sbin/lsof"));
     // Not this process: a worker has the paths of the marks and of the never-touch list in its own arguments.
-    let own = std::process::id().to_string();
-    let mut out: Vec<String> = ps
-        .lines()
-        .filter(|l| l.split_whitespace().next() != Some(own.as_str()))
-        .map(String::from)
-        .collect();
-    out.extend(exes.lines().map(|l| format!("{RUNS}{l}")));
-    out.extend(
-        lsof.lines()
-            .filter_map(|l| l.strip_prefix('n'))
-            .map(String::from),
-    );
+    let mut out = bold_host::procs::command_lines(ps, TOOL_LIMIT)?;
+    out.extend(bold_host::files::open_names(lsof)?);
+    // Last: lsof can take a while, and a program that starts meanwhile (a package manager before a prune) must be in the list.
+    let programs = bold_host::procs::programs(ps, TOOL_LIMIT)?;
+    out.extend(programs.iter().map(|p| format!("{RUNS}{p}")));
     Ok(out)
 }
 
@@ -3524,27 +3482,18 @@ mod tests {
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
-        let pid = user.id().to_string();
-        let sees = |exe: &str, args: &[&str]| {
+        let sees = |list: &dyn Fn() -> Result<Vec<String>, String>| {
             // The program may need a moment to start and to open its file.
-            (0..100).any(|_| {
-                let o = lister(exe, args).output().unwrap();
-                let lines: Vec<String> = String::from_utf8_lossy(&o.stdout)
-                    .lines()
-                    .map(String::from)
-                    .collect();
-                let seen = in_use(&lines, &dir);
+            (0..20).any(|_| {
+                let seen = in_use(&list().unwrap(), &dir);
                 if !seen {
                     std::thread::sleep(Duration::from_millis(50));
                 }
                 seen
             })
         };
-        let ps = sees("/bin/ps", &["-ww", "-o", "args=", "-p", &pid]);
-        let lsof = sees(
-            "/usr/sbin/lsof",
-            &["-b", "-nP", "-w", "-F", "n", "-p", &pid],
-        );
+        let ps = sees(&|| bold_host::procs::command_lines(Path::new("/bin/ps"), TOOL_LIMIT));
+        let lsof = sees(&|| bold_host::files::open_names(Path::new("/usr/sbin/lsof")));
         let _ = user.kill();
         let _ = user.wait();
         assert_eq!((ps, lsof), (true, true), "(ps, lsof)");

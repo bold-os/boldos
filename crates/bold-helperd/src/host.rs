@@ -5,7 +5,7 @@ use crate::applines;
 use crate::probe::launchd_pid;
 use crate::switch::{self, Host, Proc, Row, RowRestart};
 use crate::tree::{Budget, Tree};
-use crate::{component, exec, expose, modrun, txn, Ctx};
+use crate::{exec, expose, modrun, txn, Ctx};
 use bold_proto::json::{self, Value};
 use bold_proto::VerifyLine;
 use std::sync::OnceLock;
@@ -62,13 +62,7 @@ impl RealHost<'_> {
         if cfg.lsof.as_os_str().is_empty() {
             return None;
         }
-        let p = pid.to_string();
-        let o = component::tool(&cfg.lsof, &["-w", "-a", "-p", &p, "-d", "txt", "-Fn"]);
-        o.stdout
-            .lines()
-            .find_map(|l| l.strip_prefix('n'))
-            .filter(|p| p.starts_with('/'))
-            .map(String::from)
+        bold_host::files::program_of(&cfg.lsof, pid)
     }
 
     /// `launchctl kickstart` (`-k` when `kill`). It cannot start a job launchd does not have (exit 113), so that one is

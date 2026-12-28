@@ -9,6 +9,7 @@
 //!   `lima.yaml` is what Colima wrote for the last start, `ha.pid` is the pid of the `limactl` that runs the VM, and
 //!   `vz.pid` holds the same pid only from when Virtualization.framework says that the VM runs.
 
+use bold_host::{procs::parse_all, Proc};
 use bold_proto::json::{arr, n, obj, s, Value};
 use bold_proto::verify::{Severity, VerifyLine};
 use bold_proto::vm::GUEST_EXE;
@@ -24,12 +25,6 @@ const TEST_HOST_ENV: &str = "BOLD_TEST_VM_HOST";
 /// No settings file is near this size.
 const MAX_FILE: u64 = 256 * 1024;
 
-pub struct Proc {
-    uid: u32,
-    pid: u32,
-    name: String,
-}
-
 fn output(cmd: &str, args: &[&str]) -> Option<String> {
     let o = std::process::Command::new(cmd)
         .args(args)
@@ -44,26 +39,10 @@ fn output(cmd: &str, args: &[&str]) -> Option<String> {
 
 /// Every process. None when they cannot be listed.
 pub fn procs() -> Option<Vec<Proc>> {
-    let text = match std::env::var_os(TEST_PS_ENV) {
-        Some(p) => std::fs::read_to_string(p).ok(),
-        // `comm` is the executable's path (the kernel's own name is cut at 16 bytes).
-        None => output("/bin/ps", &["-axo", "uid=,pid=,comm="]),
-    }?;
-    Some(parse_ps(&text))
-}
-
-fn parse_ps(text: &str) -> Vec<Proc> {
-    text.lines()
-        .filter_map(|l| {
-            let (uid, rest) = l.trim_start().split_once(' ')?;
-            let (pid, comm) = rest.trim_start().split_once(' ')?;
-            Some(Proc {
-                uid: uid.parse().ok()?,
-                pid: pid.parse().ok()?,
-                name: comm.trim().rsplit('/').next()?.to_string(),
-            })
-        })
-        .collect()
+    match std::env::var_os(TEST_PS_ENV) {
+        Some(p) => Some(parse_all(&std::fs::read_to_string(p).ok()?)),
+        None => bold_host::procs::all(),
+    }
 }
 
 /// The running guests: Virtualization.framework's VM processes, one for each VM. All of them, and the caller's.
@@ -327,7 +306,7 @@ mod tests {
             {me}   12 /usr/bin/com.apple.Virtualization.VirtualMachineX\n\
             {me}   13 {xpc}/com.apple.Virtualization.Installation.xpc/Contents/MacOS/com.apple.Virtualization.Installation\n"
         );
-        assert_eq!(guests(&parse_ps(&ps)), (2, 1));
-        assert_eq!(guests(&parse_ps("")), (0, 0));
+        assert_eq!(guests(&parse_all(&ps)), (2, 1));
+        assert_eq!(guests(&parse_all("")), (0, 0));
     }
 }

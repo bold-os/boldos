@@ -45,8 +45,7 @@ pub const KEEP: u64 = 64 << 20;
 pub const SPEND_TRIES: u32 = 2;
 /// The longest a caller waits for a cut. The thread may run on; its result then comes with the next tick.
 pub const CUT_WAIT_MS: u64 = 200;
-/// ENOSPC on macOS.
-const ENOSPC: i32 = 28;
+use nix::libc::ENOSPC;
 
 pub fn is_enospc(e: &io::Error) -> bool {
     e.raw_os_error() == Some(ENOSPC)

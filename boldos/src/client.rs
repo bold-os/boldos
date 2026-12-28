@@ -62,7 +62,7 @@ fn wanted_peer() -> Result<Option<i32>, String> {
 /// `listen`, recorded at `connect`), checked against `want`. A `_boldsvc` row shares the supervisor's uid, so it can
 /// unlink the socket and bind its own; only the pid tells them apart.
 fn check_peer(st: &UnixStream, want: i32) -> Result<(), AskErr> {
-    match nix::sys::socket::getsockopt(st, nix::sys::socket::sockopt::LocalPeerPid) {
+    match bold_sys::peer_pid(st) {
         Ok(got) if got == want => Ok(()),
         Ok(got) => Err(AskErr::WrongPeer(format!("its listener is pid {got}, and launchd's supervisor is pid {want}"))),
         Err(e) => Err(AskErr::WrongPeer(format!("cannot read the listener's pid ({e}); launchd's supervisor is pid {want}"))),

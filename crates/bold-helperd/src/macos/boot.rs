@@ -265,7 +265,7 @@ pub fn verify_lines(cfg: &Config) -> Vec<VerifyLine> {
         v.push(autorestart_line(
             p.as_deref().map_err(String::clone),
             crate::manifest::host_chassis(),
-            bold_sys::sysctl_int("kern.hv_vmm_present").is_some_and(|v| v != 0),
+            bold_sys::is_guest(),
         ));
     }
     v

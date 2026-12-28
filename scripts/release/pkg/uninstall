@@ -24,7 +24,8 @@
 #
 # Exit: 0 done; 75 an update or a settings change is in flight (its dead-man is loaded; nothing removed, try later);
 # 3 needs a person: macOS refused the account deletes (step 1c: nothing removed and BoldOS started again, or with
-# --leave-accounts everything else removed), or a module had no remove script (its receipt stays);
+# --leave-accounts everything else removed), or a module had no remove script, or its remove could not read a setting now
+# (its receipt stays);
 # 1 a step failed and the run stopped there (receipts for what is left are kept); 2, 64, 66, 77 refusals.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -77,6 +78,26 @@ try() {
   ev error "uninstall: $_d failed; its receipt is kept" '{"step":"uninstall","state":"failed","kept":true}'
   echo "boldos-pkg: '$_d' failed; going on. Its receipt is kept." >&2
   return 1
+}
+
+# mod_remove <module> <script> <note>: run the module's remove. Exit 75 of it (it cannot read a setting of the owner now) keeps the
+# module, its receipt and its saved values, and the uninstall goes on; returns 75. Any other failure stops the run.
+mod_remove() {
+  _d="run module $1 remove$3"
+  if [ "$dry" = 1 ]; then echo "would $_d"; return 0; fi
+  echo "$_d"
+  env -i "BOLD_STATE=$AS" PATH=/usr/bin:/bin:/usr/sbin:/sbin sh "$2" < /dev/null; _mr=$?
+  case $_mr in
+    0) ev info "uninstall: $_d" '{"step":"uninstall","state":"ok"}'; return 0 ;;
+    75) ev error "uninstall: $_d is not complete; its receipt is kept" '{"step":"uninstall","state":"failed","kept":true}'
+      echo "module $1: not every setting could be put back; its receipt and the earlier values are kept in $RAS" >&2
+      echo "module-$1" >> "$R/.kept" || exit 1
+      echo "module-$1" >> "$R/.kept-unread" || exit 1
+      return 75 ;;
+  esac
+  ev error "uninstall: $_d failed" '{"step":"uninstall","state":"failed"}'
+  echo "boldos-pkg: '$_d' failed; stopping. Receipts for what is left are kept." >&2
+  exit 1
 }
 
 # maybe_loaded <domain/label>: only launchctl's 113 ("no such service") means absent. Any other failure (launchd slow,
@@ -368,6 +389,7 @@ del_user() { dscl . -delete "/Users/$1" && [ "$(rec_state Users "$1")" = absent 
 del_group() { dscl . -delete "/Groups/$1" && [ "$(rec_state Groups "$1")" = absent ]; }
 left=""
 deleted=""
+asked=""
 for u in $pool _boldlog _boldweb _boldsvc; do
   f="$R/user-$u.json"
   [ -f "$f" ] || continue
@@ -378,6 +400,8 @@ for u in $pool _boldlog _boldweb _boldsvc; do
   esac
   case " $odd $unread $unswept " in *" user-$u "*) continue ;; esac
   ours "$u" 2>/dev/null || continue
+  # Without this line the run just stands still while macOS waits for a click (seen on the M6, 27 December).
+  [ "$dry" = 1 ] || [ -n "$asked" ] || { asked=1; echo "macOS can ask now, on the screen of this Mac: \"Terminal would like to administer your computer\". Click Allow."; }
   try "delete user $u" del_user "$u" || { left="$left user-$u"; continue; }
   [ "$dry" = 1 ] || deleted="$deleted $u"
   drop_receipt "$f"
@@ -628,6 +652,8 @@ done
 if [ "$keep_settings" = 1 ]; then
   echo "keeping OS settings (--keep-settings): no module remove runs"
 else
+  # what an earlier run that stopped half-way kept is tried again now
+  [ "$dry" = 1 ] || rm -f "$R/.kept" "$R/.kept-unread"
   # a confirmed change whose receipts are owed (helperd could not write them; receipts-owed/<txn>.json lists its
   # modules) changed the OS settings too: its modules' removes run first, as they are the newest changes. Before,
   # step 6 deleted the marker with the settings still changed (review round 3, 2026-12-14).
@@ -642,7 +668,7 @@ else
       md="$LIB/current/modules/$m"
       cmd=$(rget "$md/module.json" remove)
       if [ -n "$cmd" ] && [ -f "$md/$cmd" ]; then
-        act "run module $m remove (its receipt was owed)" env -i "BOLD_STATE=$AS" PATH=/usr/bin:/bin:/usr/sbin:/sbin sh "$md/$cmd" || exit 1
+        mod_remove "$m" "$md/$cmd" " (its receipt was owed)" || true
       elif ! grep -qs '"verify_only":true' "$md/module.json"; then  # a verify_only module changed nothing
         echo "module $m: no remove script found; its OS settings are NOT restored" >&2
         [ "$dry" = 1 ] || echo "module-$m" >> "$R/.kept" || exit 1
@@ -665,7 +691,7 @@ else
     md="$LIB/current/modules/$m"
     cmd=$(rget "$md/module.json" remove)
     if [ -n "$cmd" ] && [ -f "$md/$cmd" ]; then
-      act "run module $m remove" env -i "BOLD_STATE=$AS" PATH=/usr/bin:/bin:/usr/sbin:/sbin sh "$md/$cmd" || exit 1
+      mod_remove "$m" "$md/$cmd" "" || continue
     elif ! grep -qs '"verify_only":true' "$md/module.json"; then
       echo "module $m: no remove script found; its OS settings are NOT restored and its receipt stays" >&2
       [ "$dry" = 1 ] || echo "module-$m" >> "$R/.kept" || exit 1
@@ -798,10 +824,12 @@ fi
 for id in $(pkgutil --pkgs 2>/dev/null | grep -E "$PKG_ID_RE"); do
   act "pkgutil --forget $id" pkgutil --forget "$id"
 done
+unread_mods=""
 if [ "$dry" = 0 ]; then
   # the receipts of accounts that are left, and of modules not restored, stay, so a later run can retry them
   [ -f "$R/.kept" ] && left="$left $(tr '\n' ' ' < "$R/.kept")"
-  rm -f "$R/.kept"
+  [ -f "$R/.kept-unread" ] && unread_mods=" $(tr '\n' ' ' < "$R/.kept-unread")"
+  rm -f "$R/.kept" "$R/.kept-unread"
   for f in "$R"/*.json; do
     [ -f "$f" ] || continue
     case " $left $odd $unread $unswept " in *" $(basename "$f" .json) "*) continue ;; esac
@@ -872,10 +900,18 @@ if [ "$dry" = 0 ] && [ -n "$left" ]; then
     echo "To remove one later: in Terminal on the Mac itself, run  sudo dscl . -delete /Users/<name>  and click Allow"
     echo "when macOS asks \"Terminal would like to administer your computer\"." ;;
   esac
-  case "$left" in *module-*)
-    echo "A module had no remove script, so the OS settings it changed are NOT restored; its receipt stays." ;;
-  esac
+  no_script=""
   for a in $left; do
+    case "$a" in module-*) case "$unread_mods" in *" $a "*) ;; *) no_script=1 ;; esac ;; esac
+  done
+  [ -z "$no_script" ] ||
+    echo "A module had no remove script, so the OS settings it changed are NOT restored; its receipt stays."
+  if [ -n "$unread_mods" ]; then
+    echo "Some settings of a module could not be read, so they are not put back. Their earlier values are kept in $RAS/modules."
+    echo "To put them back: log in as the owner of this Mac, install BoldOS again, then run sudo boldos uninstall."
+  fi
+  for a in $left; do
+    case "$unread_mods" in *" $a "*) echo "left: module ${a#module-} (some settings not put back)"; continue ;; esac
     case "$a" in
       user-*) echo "left: user ${a#user-}" ;;
       group-*) echo "left: group ${a#group-}" ;;

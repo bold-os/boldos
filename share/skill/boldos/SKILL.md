@@ -163,6 +163,7 @@ Details: `references/apps-and-models.md`.
 - While Cover hides the screen, send input to one app only. Input for the whole system counts as a person and locks the Mac. Nothing uncovers or unlocks it but the person.
 - A macOS VM: start it with `boldos vm run -- <command>`. macOS runs two at most, and `boldos vm` shows who has the two slots.
 - "Address already in use": `boldos ports <port> --json` names the program, its pid, user, start time and, for the person's own programs, its folder (`cwd`, `project`). Use another port. Never stop a program that you did not start: it can be another agent's work.
+- A long or heavy job and the person has more than one Mac: `boldos compute where --kind KIND --hours N --json` names the Macs that fit, and why each other one does not. Read `about` in its sheet too. It starts nothing and holds nothing. Never edit a sheet to make a Mac fit.
 - `boldos slot` shows who holds the slots. `boldos room --json` gives one verdict in `data.verdict`. Exit 0 means start: `OK`, or `LOW-DISK` (start, and tell the person the disk is low). Exit 5 means not now: `WAIT`, `STOP` or `UNKNOWN` (treat as `STOP`).
 
 ## Install (Door B)

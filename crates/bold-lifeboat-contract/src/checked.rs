@@ -15,11 +15,9 @@ use std::io;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 
-/// macOS `O_NOFOLLOW` and `O_NONBLOCK` (`<sys/fcntl.h>`).
-pub const O_NOFOLLOW: i32 = 0x0100;
-pub const O_NONBLOCK: i32 = 0x0004;
-/// macOS `ELOOP` (`<sys/errno.h>`): `O_NOFOLLOW` met a link.
-pub const ELOOP: i32 = 62;
+/// `ELOOP`: `O_NOFOLLOW` met a link. All three by name: the numbers differ between systems, and a wrong `O_NOFOLLOW`
+/// would drop the link check without an error (scripts/platform-boundary.mts).
+pub use nix::libc::{ELOOP, O_NOFOLLOW, O_NONBLOCK};
 
 /// Which checks run after the open (a regular file is always checked).
 #[derive(Clone, Copy, Debug, Default)]

@@ -21,7 +21,7 @@ const ALLOWED: Record<string, string> = {
 type Fault = { key: string; text: string };
 
 /** Rust text as [product, tests]: the `#[cfg(test)]` items are cut out by the indent of their closing brace. */
-function split(src: string): [string, string] {
+export function split(src: string): [string, string] {
   const lines = src.split('\n'), code: string[] = [], tests: string[] = [];
   for (let i = 0; i < lines.length;) {
     const indent = /^(\s*)#\[cfg\((?:all\()?test/.exec(lines[i])?.[1];
@@ -35,8 +35,8 @@ function split(src: string): [string, string] {
   return [code.join('\n'), tests.join('\n')];
 }
 
-const uncomment = (s: string) => s.replace(/\/\/.*/g, '');
-const isTestFile = (path: string) => /(^|\/)(tests?|testkit|[a-z_]+_tests?)(\/|\.rs$)/.test(path);
+export const uncomment = (s: string) => s.replace(/\/\/.*/g, '');
+export const isTestFile = (path: string) => /(^|\/)(tests?|testkit|[a-z_]+_tests?)(\/|\.rs$)/.test(path);
 
 /** The product code of each crate: `crate/src/a/b.rs` as module `a::b`, without comments and tests. */
 function crates(repo: string): Map<string, Map<string, string>> {

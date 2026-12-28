@@ -13,6 +13,7 @@ bold-proto = { path = "../bold-proto" }
 
 [dev-dependencies]
 bold-helperd = { path = "../bold-helperd" }
+bold-host = { path = "../bold-host" }
 bold-web = { path = "../bold-web" }
 
 [lints.rust]

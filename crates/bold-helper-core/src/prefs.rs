@@ -50,6 +50,8 @@ pub enum TextKind {
     Region,
     /// A charge limit: `off`, or a whole number from 50 to 100 (`battery.limit`).
     ChargeLimit,
+    /// The charge at which a laptop goes to sleep: `off`, or a whole number from 1 to 15 (`battery.sleep-at`).
+    SleepAt,
     /// How a MacBook is used: `stationary` or `portable` (`laptop.use`).
     LaptopUse,
     /// Paths BoldOS never walks (`disk.never-touch`): `none`, or 1 to `NEVER_MAX` paths joined by `:`, each absolute
@@ -138,11 +140,16 @@ pub fn check_text(k: TextKind, v: &str) -> bool {
         TextKind::Currency => v.len() == 3 && caps(v),
         TextKind::LaptopUse => v == "stationary" || v == "portable",
         TextKind::Paths => check_paths(v),
-        TextKind::ChargeLimit => {
+        TextKind::ChargeLimit | TextKind::SleepAt => {
+            let range = if k == TextKind::SleepAt {
+                1..=15
+            } else {
+                50..=100
+            };
             v == "off"
                 || (!v.starts_with('0')
                     && v.bytes().all(|c| c.is_ascii_digit())
-                    && v.parse::<u8>().is_ok_and(|n| (50..=100).contains(&n)))
+                    && v.parse::<u8>().is_ok_and(|n| range.contains(&n)))
         }
         TextKind::Region => {
             let (a, b) = v.split_once('-').unwrap_or((v, ""));
@@ -328,6 +335,31 @@ pub fn fixed() -> Vec<Spec> {
             default: "ask",
             doc: "ask: each boldos disk tm exclude (a regenerable place out of Time Machine) is asked; free: it is not",
         },
+        // docs/parts/services.md: parts of macOS that the owner can turn off. `on` leaves each as macOS has it.
+        Spec {
+            id: "services.siri".into(),
+            kind: Kind::Switch,
+            default: "on",
+            doc: "off: Siri is off for the owner, and does not answer to its key or its name; on: as macOS has it",
+        },
+        Spec {
+            id: "services.handoff".into(),
+            kind: Kind::Switch,
+            default: "on",
+            doc: "off: no Handoff and no shared clipboard with the owner's other devices; on: as macOS has it",
+        },
+        Spec {
+            id: "services.airdrop".into(),
+            kind: Kind::Switch,
+            default: "on",
+            doc: "off: no device can send this Mac a file with AirDrop; on: as macOS has it",
+        },
+        Spec {
+            id: "services.reports".into(),
+            kind: Kind::Switch,
+            default: "on",
+            doc: "off: macOS sends no crash and usage reports to Apple or to app makers; on: as macOS has it",
+        },
         // docs/parts/energy.md: the energy sampler and `boldos energy` read these.
         Spec {
             id: "energy.measure".into(),
@@ -411,6 +443,19 @@ pub fn fixed() -> Vec<Spec> {
             kind: Kind::Days(30, 50),
             default: "40",
             doc: "charging pauses above this battery temperature in degrees C and resumes 3 degrees below it (a whole number from 30 to 50)",
+        },
+        // docs/parts/low-battery.md: `boldos battery low` (a row of the root supervisor tree on each laptop) reads these.
+        Spec {
+            id: "battery.low".into(),
+            kind: Kind::Switch,
+            default: "on",
+            doc: "on: a laptop whose battery falls past 20% and 10%, also behind a charger that is too weak, tells every live agent-deck session, with the time that is left, and sleeps at battery.sleep-at; off: neither. A desktop ignores it",
+        },
+        Spec {
+            id: "battery.sleep-at".into(),
+            kind: Kind::Text(TextKind::SleepAt),
+            default: "5",
+            doc: "the charge at which a laptop whose battery falls goes to sleep when nobody is using it, 1 to 15 (default 5); off: BoldOS never puts it to sleep. auto means 5",
         },
         // docs/parts/modules.md ("Presets and chassis", `laptop_use`) and docs/hardware.md: modules read it.
         Spec {
@@ -652,6 +697,7 @@ pub fn check_value(p: &Spec, v: &str) -> Result<(), String> {
                 TextKind::Currency => "a currency code such as USD",
                 TextKind::Region => "a region such as US-TX, DE or EU",
                 TextKind::ChargeLimit => "off or a whole number from 50 to 100",
+                TextKind::SleepAt => "off or a whole number from 1 to 15",
                 TextKind::LaptopUse => "stationary or portable",
                 TextKind::Paths =>
                     "none, or paths joined by : (each /… or ~/…, no . or .. part, no \" \\ { }, at most 32 and 4096 bytes)",
@@ -1158,6 +1204,8 @@ mod tests {
             assert!(!ok("battery.limit", v), "{v}");
         }
         assert_eq!(spec("battery.sail").unwrap().default, "5");
+        assert!(ok("battery.sleep-at", "off") && ok("battery.sleep-at", "15"));
+        assert!(!ok("battery.sleep-at", "16") && !ok("battery.sleep-at", "0"));
         assert!(ok("battery.max-temp", "45") && !ok("battery.max-temp", "29"));
         // Measuring is on until the owner turns it off; nothing here asks for approval.
         let m = spec("energy.measure").unwrap();

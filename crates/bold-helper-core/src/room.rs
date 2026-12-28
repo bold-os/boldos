@@ -21,10 +21,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
 
 use bold_proto::room::{DISK_CRITICAL, DISK_FLOOR, DISK_PIECE};
+use nix::libc::ENOSPC;
 
 pub const RESERVE_BYTES: u64 = 64 << 20;
-/// ENOSPC on macOS.
-const ENOSPC: i32 = 28;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Band {

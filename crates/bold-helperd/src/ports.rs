@@ -392,7 +392,8 @@ mod tests {
     }
 
     fn on(pid: i32, user: &str, cmd: &str, host: &str) -> Listener {
-        crate::listeners::parse_lsof(&format!("p{pid}\nc{cmd}\nL{user}\nn{host}:11434\n")).remove(0)
+        bold_host::files::parse_listeners(&format!("p{pid}\nc{cmd}\nL{user}\nn{host}:11434\n"))
+            .remove(0)
     }
 
     #[test]

@@ -49,31 +49,6 @@ impl Health {
     }
 }
 
-/// `ps -o state=,time=` for one pid: the state letter(s) and the CPU time in hundredths of a second.
-/// `time=` is `[[d-]h:]m:ss.cc` (macOS prints `m:ss.cc`).
-pub fn parse_ps(text: &str) -> Option<(String, u64)> {
-    let mut it = text.split_whitespace();
-    let state = it.next()?.to_string();
-    let t = it.next()?;
-    let (days, rest) = t
-        .split_once('-')
-        .map_or((0u64, t), |(d, r)| (d.parse().unwrap_or(0), r));
-    let mut cs = 0u64;
-    let mut parts: Vec<&str> = rest.split(':').collect();
-    let secs = parts.pop()?;
-    let (whole, frac) = secs.split_once('.').unwrap_or((secs, "0"));
-    cs += whole.parse::<u64>().ok()? * 100;
-    let frac2: String = frac.chars().chain("00".chars()).take(2).collect();
-    cs += frac2.parse::<u64>().ok()?;
-    let mut mult = 60u64 * 100;
-    for p in parts.iter().rev() {
-        cs += p.parse::<u64>().ok()? * mult;
-        mult *= 60;
-    }
-    cs += days * 86_400 * 100;
-    Some((state, cs))
-}
-
 /// What one look at the process gave.
 struct Sample {
     pid: u32,
@@ -107,19 +82,10 @@ fn pid_of(ctx: &Ctx, live: bool) -> Result<u32, (bool, String)> {
 
 /// The process now. The errors are as in `pid_of`.
 fn look(ctx: &Ctx, pid: u32) -> Result<Sample, (bool, String)> {
-    let cfg = &ctx.cfg;
-    let o = exec::run(
-        &cfg.ps,
-        &["-o", "state=,time=", "-p", &pid.to_string()],
-        &cfg.state,
-        Duration::from_secs(5),
-    );
-    match parse_ps(&o.stdout) {
-        Some((state, cpu_cs)) if o.success() => Ok(Sample { pid, state, cpu_cs }),
-        _ if o.timed_out || o.spawn_error.is_some() || o.cut() => {
-            Err((false, format!("ps gave no answer: {}", o.why())))
-        }
-        _ => Err((true, format!("ps cannot see pid {pid}"))),
+    match bold_host::procs::state_and_cpu(&ctx.cfg.ps, pid) {
+        Ok(Some((state, cpu_cs))) => Ok(Sample { pid, state, cpu_cs }),
+        Ok(None) => Err((true, format!("ps cannot see pid {pid}"))),
+        Err(why) => Err((false, why)),
     }
 }
 
@@ -385,19 +351,6 @@ mod tests {
             state: state.into(),
             cpu_cs: cpu,
         })
-    }
-
-    #[test]
-    fn ps_time_parses() {
-        assert_eq!(parse_ps("S      0:01.23\n"), Some(("S".into(), 123)));
-        assert_eq!(parse_ps("Ss  12:34.5"), Some(("Ss".into(), 75_450)));
-        assert_eq!(parse_ps("T 1:02:03.04"), Some(("T".into(), 372_304)));
-        assert_eq!(
-            parse_ps("S 2-01:00:00"),
-            Some(("S".into(), 17_280_000 + 360_000))
-        );
-        assert_eq!(parse_ps(""), None);
-        assert_eq!(parse_ps("S abc"), None);
     }
 
     #[test]

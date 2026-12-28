@@ -334,7 +334,7 @@ fn real_conflict() -> Option<String> {
     find_conflict(
         &|p| Path::new(p).exists(),
         &|label| run_ok("/bin/launchctl", &["print", &format!("system/{label}")]),
-        &|pat| run_ok("/usr/bin/pgrep", &["-f", pat]),
+        &bold_host::procs::runs,
     )
 }
 
@@ -1197,6 +1197,10 @@ pub fn read(helper: &dyn Helper, now: i64) -> Result<Envelope, String> {
     if let Err(e) = &live {
         data.set("error", s(e));
     }
+    if let Some((weak, left)) = crate::low_battery::facts() {
+        data.set("weak_charger", b(weak));
+        data.set("minutes_left", left);
+    }
     let mut e = Envelope::new("battery", true);
     e.data = Some(data);
     Ok(e)
@@ -1223,6 +1227,12 @@ pub fn view(d: &Value) -> String {
         None => "",
     };
     t.push_str(&format!("battery  {pct}, {charging}{ac}\n"));
+    if d.field("weak_charger").and_then(Value::as_bool) == Some(true) {
+        t.push_str("charger  it gives less than the Mac uses: the battery falls\n");
+    }
+    if let Some(m) = d.num_of("minutes_left") {
+        t.push_str(&format!("left     about {m:.0} min until it is empty\n"));
+    }
     t.push_str(&format!(
         "why      {}\n",
         d.str_of("why").unwrap_or_default()

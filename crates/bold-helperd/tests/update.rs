@@ -117,7 +117,10 @@ impl Rig {
                       mkdir -p '{r}/BoldOS/releases/'$v/libexec/s6/bin\n\
                       for b in s6-supervise s6-log; do echo \"$b v1\" > '{r}/BoldOS/releases/'$v/libexec/s6/bin/$b; done\n"),
         );
-        script(&f.join("ps"), &format!("cat '{r}/ps.out' 2>/dev/null\n"));
+        script(
+            &f.join("ps"),
+            &format!("echo /sbin/launchd; cat '{r}/ps.out' 2>/dev/null\n"),
+        );
         // The supervisor client: `ollama` reads `<root>/ollama.state` (default running); stop and start set it.
         script(
             &f.join("bold-sup"),

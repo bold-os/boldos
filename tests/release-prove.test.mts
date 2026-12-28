@@ -26,7 +26,8 @@ if (verb === 'run') {
   if (fault === 'mes-lost' && m.booted) m.mesUp = false;
   m.booted = true;
   fs.writeFileSync(file(vm), JSON.stringify(m));
-  setInterval(() => { try { if (JSON.parse(fs.readFileSync(file(vm))).off) process.exit(0); } catch {} }, 20);
+  // Its folder is gone: the test was killed. A half-written file is only read again.
+  setInterval(() => { try { if (JSON.parse(fs.readFileSync(file(vm))).off) process.exit(0); } catch { if (!fs.existsSync(dir)) process.exit(0); } }, 20);
 } else if (verb === 'exec') {
   const vm = a[1], cmd = a[4]; let m;
   try { m = JSON.parse(fs.readFileSync(file(vm))); process.kill(m.pid, 0); } catch { process.exit(1); }

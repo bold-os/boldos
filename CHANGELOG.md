@@ -19,6 +19,40 @@ name: what changes, in a few words
 
 <!-- The next version: add its section just below this line, as "## X.Y.Z". -->
 
+## 0.4.6
+
+This update restarts BoldOS's own services. Your apps keep running, and the Mac does not restart.
+
+low-battery: a MacBook warns your agents before it is empty, and goes to sleep at 5% when nobody uses it
+- Why: a MacBook on a weak charger went from 100% to 1% in one night while macOS said "AC Power". No agent knew. BoldOS goes by
+  the current of the battery. At 20% and 10% it tells each live agent-deck session, and at 5% it puts the Mac to
+  sleep, but never while you use it: a key or the pointer in the last 5 minutes, or sound that plays
+- Do: `boldos plan` and apply, if you want it. This update does not turn it on by itself; a new install has it. To change it:
+  `boldos prefs set battery.sleep-at off`, or a number from 1 to 15. `boldos prefs set battery.low off` stops all of it
+- Only when: the Mac has a battery, and BoldOS is installed for the whole Mac
+- Restarts: nothing. In the sleep at 5% your apps wait until the Mac wakes
+- Check: `boldos battery low --once` shows the charge, and what a session would be told
+
+services: turn off Siri, Handoff, AirDrop or the reports to Apple
+- Why: a Mac that works for agents may not need them. Each has its own switch, and `on` puts back what was there before
+- Do: nothing, or for example `boldos prefs set services.siri off`, then `boldos plan` and apply. It works at once
+- Restarts: nothing by itself. A switch that you change restarts Apple's small program for it: an AirDrop transfer that runs then stops
+- Check: `boldos verify services` shows each one, on or off
+
+compute: which of your Macs fits a job
+- Why: a long test was once started on a laptop that travels. You write a short sheet for each Mac: what it is for and when it is
+  free. `boldos compute` shows each sheet with what the Mac measures now, and `boldos compute where` names the Macs that fit a
+  job, and why each other one does not. It only reads, over your own ssh
+- Do: write the sheets, if you have more than one Mac (`docs/parts/compute.md`)
+- Restarts: nothing
+- Check: `boldos compute facts` shows this Mac's chip, memory and disks
+
+cleanup: a folder that is in use is seen in more cases
+- Why: a program under a path with a letter such as "é" was not seen as running, and an empty answer of macOS's process list
+  counted as "nothing runs". Now both keep the folder
+- Restarts: nothing
+- Check: `boldos disk` answers as before
+
 ## 0.4.5
 
 This update restarts BoldOS's own services. Your apps keep running, and the Mac does not restart.

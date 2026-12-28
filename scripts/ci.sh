@@ -90,10 +90,10 @@ gate_record() { # <seconds> [via]: only from a clean tree, so the record names e
 
 lane_cargo() {
 step "fmt (new crates)"
-cargo fmt --check -p bold-proto -p boldos-cli -p bold-helper-core -p bold-helperd -p bold-web -p bold-canary -p boldos-app -p bold-fuzz -p bold-lifeboat -p bold-lifeboat-contract -p bold-cpu -p bold-guestlink
+cargo fmt --check -p bold-proto -p boldos-cli -p bold-helper-core -p bold-helperd -p bold-web -p bold-canary -p boldos-app -p bold-fuzz -p bold-lifeboat -p bold-lifeboat-contract -p bold-cpu -p bold-guestlink -p bold-host
 
 step "clippy -D warnings (new crates)"
-cargo clippy --offline --locked -p bold-proto -p boldos-cli -p bold-helper-core -p bold-helperd -p bold-web -p bold-canary -p boldos-app -p bold-launch -p bold-fuzz -p bold-sys -p bold-lifeboat -p bold-lifeboat-contract -p bold-cpu -p bold-guestlink --all-targets -- -D warnings
+cargo clippy --offline --locked -p bold-proto -p boldos-cli -p bold-helper-core -p bold-helperd -p bold-web -p bold-canary -p boldos-app -p bold-launch -p bold-fuzz -p bold-sys -p bold-lifeboat -p bold-lifeboat-contract -p bold-cpu -p bold-guestlink -p bold-host --all-targets -- -D warnings
 
 step "tests (whole workspace), with a short fuzz run"
 # Every test file and the fuzz run go on after a failure, so one gate shows all of them. The lane still fails.
@@ -149,7 +149,9 @@ sh tests/modules-vm.sh
 sh tests/modules-security.sh
 sh tests/no-macos-update.sh
 sh tests/modules-ssh-keys.sh
+sh tests/modules-services.sh
 sh tests/modules-net.sh
+sh tests/modules-low-battery.sh
 sh tests/modules-settings.sh
 
 step "pkg scripts against a fake root (no root, no installer)"
@@ -300,8 +302,12 @@ if command -v node >/dev/null 2>&1; then node --test tests/stress/summarize.test
 step "module cycles and dead pub items (scripts/structure.mts; skipped without node)"
 if command -v node >/dev/null 2>&1; then
   node scripts/structure.mts
-  node --test tests/structure.test.mts tests/private-check.test.mts tests/publish-source.test.mts tests/installer-distribution.test.mts
+  node --test tests/structure.test.mts tests/platform-boundary.test.mts tests/private-check.test.mts tests/publish-source.test.mts tests/installer-distribution.test.mts
 else skipping "no node here; the module structure is not checked"; fi
+
+step "macOS stays behind one boundary (scripts/platform-boundary.mts; skipped without node)"
+if command -v node >/dev/null 2>&1; then node scripts/platform-boundary.mts
+else skipping "no node here; the platform boundary is not checked"; fi
 
 step "unsafe-code gate"
 sh scripts/rust-safety.sh

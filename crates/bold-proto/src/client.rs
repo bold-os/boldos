@@ -256,16 +256,30 @@ mod patient_tests {
         assert_eq!(e.err().map(|e| e.kind()), Some(ErrorKind::NotFound));
     }
 
+    /// A socket file with no listener: bound, then dropped (the file stays). It waits until a connect is refused: a child that
+    /// another test forks at that moment holds a copy of the listener until its exec, and a connect then goes through
+    /// (a red gate, 2026-12-27).
+    fn refusing(p: &std::path::Path) {
+        drop(UnixListener::bind(p).unwrap_or_else(|e| panic!("{e}")));
+        let t = Instant::now();
+        while UnixStream::connect(p).is_ok() {
+            assert!(t.elapsed() < Duration::from_secs(10), "still a listener");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn a_refused_connect_is_retried_until_a_late_listener_and_bounded_without_one() {
         // A socket file with no listener refuses: bound, then dropped (the file stays).
         let p = tmp("late");
-        drop(UnixListener::bind(&p).unwrap_or_else(|e| panic!("{e}")));
+        refusing(&p);
         let q = p.clone();
         let late = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(200));
-            let _ = std::fs::remove_file(&q);
-            let l = UnixListener::bind(&q).unwrap_or_else(|e| panic!("{e}"));
+            // Bound beside it and moved over it: between a delete and a bind the client would find no socket, and not wait.
+            let n = q.with_extension("new");
+            let l = UnixListener::bind(&n).unwrap_or_else(|e| panic!("{e}"));
+            std::fs::rename(&n, &q).unwrap_or_else(|e| panic!("{e}"));
             // Bounded: a blocking accept hung the gate for 75 min under load (2026-12-17) when no connect came.
             l.set_nonblocking(true).unwrap_or_else(|e| panic!("{e}"));
             let t = Instant::now();
@@ -277,7 +291,7 @@ mod patient_tests {
         let _ = late.join();
         // Negative controls: no budget refuses at once; with no listener at all the budget bounds the wait.
         let r = tmp("none");
-        drop(UnixListener::bind(&r).unwrap_or_else(|e| panic!("{e}")));
+        refusing(&r);
         let e = connect_patient(&r, Duration::ZERO).err().map(|e| e.kind());
         assert_eq!(e, Some(ErrorKind::ConnectionRefused));
         let t = Instant::now();
@@ -295,12 +309,13 @@ mod patient_tests {
 
     /// A listener that comes up after `after`, accepts one connection and never answers.
     fn mute(p: &std::path::Path, after: Duration) -> std::thread::JoinHandle<()> {
-        drop(UnixListener::bind(p).unwrap_or_else(|e| panic!("{e}")));
+        refusing(p);
         let q = p.to_path_buf();
         std::thread::spawn(move || {
             std::thread::sleep(after);
-            let _ = std::fs::remove_file(&q);
-            let l = UnixListener::bind(&q).unwrap_or_else(|e| panic!("{e}"));
+            let n = q.with_extension("new");
+            let l = UnixListener::bind(&n).unwrap_or_else(|e| panic!("{e}"));
+            std::fs::rename(&n, &q).unwrap_or_else(|e| panic!("{e}"));
             // Wait for the client with a deadline, never forever: on a busy box this thread can wake after the
             // client already gave up, and a blocking accept() then hung the test's join() (seen in CI 2026-12-15).
             let _ = l.set_nonblocking(true);

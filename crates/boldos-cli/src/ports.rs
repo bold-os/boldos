@@ -6,9 +6,6 @@ use bold_proto::json::{s, Value};
 use bold_proto::{Request, Response};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-
-const LSOF: &str = "/usr/sbin/lsof";
 
 /// `cwd` and `project` on each listener whose folder the caller can read. A failure adds nothing.
 pub fn add_projects(req: &Request, r: &mut Response) {
@@ -27,27 +24,8 @@ pub fn add_projects(req: &Request, r: &mut Response) {
     if pids.is_empty() {
         return;
     }
-    let o = Command::new(LSOF)
-        .args(["-b", "-w", "-a", "-p", &pids.join(","), "-d", "cwd", "-Fn"])
-        .output();
-    if let Ok(o) = o {
-        let dirs = parse_cwd(&String::from_utf8_lossy(&o.stdout));
-        put(data, &dirs, &|p| p.join(".git").exists());
-    }
-}
-
-/// `lsof -d cwd -Fn`: a `p` line starts a process, its `n` line is the folder.
-fn parse_cwd(text: &str) -> HashMap<i64, PathBuf> {
-    let mut pid = None;
-    let mut out = HashMap::new();
-    for line in text.lines() {
-        if let Some(p) = line.strip_prefix('p') {
-            pid = p.parse().ok();
-        } else if let (Some(p), Some(dir)) = (pid, line.strip_prefix("n/")) {
-            out.insert(p, Path::new("/").join(dir));
-        }
-    }
-    out
+    let dirs = bold_host::files::folders_of(&pids);
+    put(data, &dirs, &|p| p.join(".git").exists());
 }
 
 fn put(data: &mut Value, dirs: &HashMap<i64, PathBuf>, repo: &dyn Fn(&Path) -> bool) {
@@ -149,7 +127,8 @@ mod tests {
              "apps":[{"app":"ollama","port":11434,"state":"taken","holder":"ollama (pid 43, user me)"},{"app":"mes","port":47495,"state":"in_use","holder":null}]}"#,
         )
         .unwrap();
-        let dirs = parse_cwd("p41\nfcwd\nn/w/shop/web\np42\nfcwd\nn/\ngarbage\n");
+        let dirs =
+            bold_host::files::parse_folders("p41\nfcwd\nn/w/shop/web\np42\nfcwd\nn/\ngarbage\n");
         assert_eq!(dirs.len(), 2);
         put(&mut d, &dirs, &|p| p == Path::new("/w/shop"));
         let t = view(&d);

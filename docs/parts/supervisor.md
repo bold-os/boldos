@@ -56,6 +56,7 @@ write its own LaunchDaemon. These rows are there today:
 | `battery` | `battery` (a stationary laptop only) | The SMC charge keys. |
 | `cpu-ledger` | `cpu` (every Mac, on by default) | The rusage of every process: `bold-cpu daemon --state /var/boldos-root/cpu` (`docs/parts/cpu.md`). It runs at `control` priority, so the supervisor never sheds it; it bounds itself with a watchdog. |
 | `tcc-watch` | `tcc` (off by default) | `log stream` of tccd's lines (`docs/parts/tcc.md`). |
+| `low-battery` | `low-battery` (every laptop, on by default) | `pmset sleepnow` when nobody is logged in at the screen (`docs/parts/low-battery.md`). |
 | `net` | `net` (off by default) | A repair of the network link will need root (`docs/parts/net.md`). |
 
 | | Main tree | Root tree |

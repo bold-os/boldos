@@ -1416,7 +1416,7 @@ impl Worker {
             return;
         }
         let t0 = std::time::Instant::now();
-        let term = bold_sys::send_signal(seen.pid, 15);
+        let term = bold_sys::send_signal(seen.pid, bold_sys::SIGTERM);
         let sig_us = wall_ms().saturating_mul(1000);
         let mono0 = self.mono();
         self.set(i, |s| {
@@ -1447,7 +1447,7 @@ impl Worker {
                         kill_tried = true;
                         match self.verify(cfg, t, seen) {
                             Ok(()) => {
-                                killed = bold_sys::send_signal(seen.pid, 9).is_ok();
+                                killed = bold_sys::send_signal(seen.pid, bold_sys::SIGKILL).is_ok();
                                 sig_note.push_str(if killed {
                                     "; still there after the wait: SIGKILL sent"
                                 } else {
@@ -1807,7 +1807,7 @@ impl Worker {
         let end = |c: &mut std::process::Child| {
             if let Ok(pg) = i32::try_from(c.id()) {
                 if pg > 1 {
-                    let _ = bold_sys::send_signal(pg.saturating_neg(), 9);
+                    let _ = bold_sys::send_signal(pg.saturating_neg(), bold_sys::SIGKILL);
                 }
             }
             let _ = c.kill();

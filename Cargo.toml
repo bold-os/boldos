@@ -17,6 +17,7 @@ members = [
     "crates/bold-fuzz",
     "crates/bold-launch",
     "crates/bold-sys",
+    "crates/bold-host",
     "crates/bold-lifeboat",
     "crates/bold-lifeboat-contract",
     "crates/bold-cpu",
